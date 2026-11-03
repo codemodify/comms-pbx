@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codemodify/comms-pbx/internal/engine"
 	"github.com/codemodify/comms-pbx/internal/model"
 	"github.com/codemodify/comms-pbx/internal/store"
 	"github.com/codemodify/comms-pbx/pbxapi"
@@ -318,5 +319,5 @@ func (thisRef configAPI) Trace(ctx context.Context, in pbxapi.TraceInput) (pbxap
 	if in.At.Before(time.Date(1970, 1, 2, 0, 0, 0, 0, time.UTC)) {
 		return pbxapi.Trace{}, fmt.Errorf("%w: time %v", pbxapi.ErrInvalid, in.At)
 	}
-	return g.Trace(in), nil
+	return engine.Trace(g, in), nil
 }

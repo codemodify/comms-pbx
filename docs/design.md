@@ -244,3 +244,21 @@ none of it. The build plan's order changes accordingly (D12):
   needs written down for the telephony design note (goframework-gaps.md
   #1–#7).
 
+
+### P14. The call engine drives channels; Trace is the engine on simulated ones (written 2026-11-03, night)
+
+goframework.io's telephony.md (designed the same night) leaves to pbxd
+"which legs, and what to relay", "the ring group's strategy and hunt
+steps", "what a transfer does to the call": the call engine. It is
+written now, apart from SIP:
+- `internal/engine` runs a call through D4's graph against interfaces:
+  a `Channel` (a call leg: answer, play, collect digits, hang up), a
+  `Dialer` (ring devices, dial out through trunks; the first to answer
+  wins), a bridge, a clock, an observer (each step), and the HTTP lookup,
+  program and voicemail nodes' services.
+- SIP and WebRTC legs become `Channel`s, and the registrar's bindings the
+  `Dialer`'s targets, once goframework's modules land; nothing above the
+  interfaces changes.
+- **Trace is the engine** with simulated channels, dialer and clock:
+  what a trace says is what a call does, by construction. The same steps
+  observed on real calls become the call event log (CEL).

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/codemodify/comms-pbx/pbxapi"
 )
@@ -52,9 +51,9 @@ func passThrough(kind string) bool {
 	return kind == pbxapi.KindTimeCondition || kind == pbxapi.KindHTTPLookup
 }
 
-// waits kinds hold a caller for something (ringing, digits, a program):
+// Waits says whether kind holds a caller for something (ringing, digits, a program):
 // a loop through them is a menu or a retry, not a fault.
-func waits(kind string) bool {
+func Waits(kind string) bool {
 	return kind == pbxapi.KindExtension || kind == pbxapi.KindRingGroup || kind == pbxapi.KindIVR || kind == pbxapi.KindProgram || kind == pbxapi.KindVoicemail
 }
 
@@ -74,7 +73,7 @@ func (thisRef *Graph) Check() []pbxapi.Problem {
 
 	// loops: through pass-through objects only, an error; through
 	// announcements too (no one waits), a warning
-	for _, cycle := range thisRef.cycles(func(kind string) bool { return !waits(kind) }) {
+	for _, cycle := range thisRef.cycles(func(kind string) bool { return !Waits(kind) }) {
 		severity, message := "error", "calls loop here forever, at once"
 		for _, id := range cycle {
 			if !passThrough(thisRef.ByID[id].Kind) {
@@ -141,7 +140,7 @@ func (thisRef *Graph) Check() []pbxapi.Problem {
 			}
 		}
 	}) {
-		if route, _, ok := thisRef.outbound(number); ok {
+		if route, _, ok := thisRef.Route(number); ok {
 			o := thisRef.Dial[number]
 			add("warning", fmt.Sprintf("%s %q's number %s also matches outbound route %q: dialled inside, it reaches %s", o.Kind, o.Name, number, route.Name, o.Name), o.ID, route.ID)
 		}
@@ -258,9 +257,9 @@ func (thisRef *Graph) reachable() map[string]bool {
 	return reached
 }
 
-// outbound is the first route taking dialled, what it sends, and whether
+// Route is the first outbound route taking dialled, what it sends, and whether
 // one does.
-func (thisRef *Graph) outbound(dialled string) (pbxapi.Object, string, bool) {
+func (thisRef *Graph) Route(dialled string) (pbxapi.Object, string, bool) {
 	for _, route := range thisRef.Outbound {
 		if route.Disabled {
 			continue
@@ -289,283 +288,4 @@ func FormatFor(trunk pbxapi.Trunk, number string) string {
 		}
 	}
 	return number
-}
-
-// Trace follows a call through the graph without placing it.
-func (thisRef *Graph) Trace(in pbxapi.TraceInput) pbxapi.Trace {
-	t := &tracer{g: thisRef, in: in, at: in.At}
-	if t.at.IsZero() {
-		t.at = time.Now()
-	}
-	t.run()
-	return t.trace
-}
-
-type tracer struct {
-	g      *Graph
-	in     pbxapi.TraceInput
-	at     time.Time
-	digits int
-	trace  pbxapi.Trace
-}
-
-func (thisRef *tracer) step(o pbxapi.Object, kind, detail string, args ...any) {
-	thisRef.trace.Steps = append(thisRef.trace.Steps, pbxapi.TraceStep{ObjectID: o.ID, Kind: kind, Name: o.Name, Detail: fmt.Sprintf(detail, args...)})
-}
-
-func (thisRef *tracer) end(how, detail string, args ...any) {
-	thisRef.step(pbxapi.Object{}, "end", detail, args...)
-	thisRef.trace.End = how
-}
-
-func (thisRef *tracer) run() {
-	if thisRef.in.ExtensionID != "" {
-		from, ok := thisRef.g.ByID[thisRef.in.ExtensionID]
-		if !ok || from.Kind != pbxapi.KindExtension {
-			thisRef.end("error", "the calling extension is not there")
-			return
-		}
-		thisRef.step(from, pbxapi.KindExtension, "%s dials %s", from.Number, thisRef.in.To)
-		if target, ok := thisRef.g.Dial[thisRef.in.To]; ok {
-			thisRef.follow(pbxapi.Destination{Kind: target.Kind, ID: target.ID})
-			return
-		}
-		thisRef.dialOut(thisRef.in.To, &from)
-		return
-	}
-	did, ok := thisRef.g.DIDs[thisRef.in.To]
-	if !ok {
-		thisRef.end("error", "%s is none of the tenant's DIDs", thisRef.in.To)
-		return
-	}
-	if did.Disabled {
-		thisRef.end("error", "DID %s is disabled", did.Number)
-		return
-	}
-	thisRef.step(did, pbxapi.KindDID, "a call from %s to %s", cmp.Or(thisRef.in.From, "an unknown caller"), did.Number)
-	var best *pbxapi.Object
-	score := -1
-	for i, r := range thisRef.g.Inbound {
-		if r.Disabled || (r.Inbound.DIDID != "" && r.Inbound.DIDID != did.ID) {
-			continue
-		}
-		if r.Inbound.CallerPattern != "" && !MatchCaller(r.Inbound.CallerPattern, thisRef.in.From) {
-			continue
-		}
-		s := 0
-		if r.Inbound.DIDID != "" {
-			s += 2
-		}
-		if r.Inbound.CallerPattern != "" {
-			s++
-		}
-		if s > score {
-			best, score = &thisRef.g.Inbound[i], s
-		}
-	}
-	if best == nil {
-		thisRef.end("error", "no inbound route takes it: refused")
-		return
-	}
-	detail := "matches"
-	if best.Inbound.CallerPattern != "" {
-		detail += " callers " + best.Inbound.CallerPattern
-	}
-	if best.Inbound.CallerIDPrefix != "" {
-		detail += fmt.Sprintf(", caller ID prefixed %q", best.Inbound.CallerIDPrefix)
-	}
-	thisRef.step(*best, pbxapi.KindInbound, "%s", detail)
-	thisRef.follow(best.Inbound.Destination)
-}
-
-// dialOut sends number out through the outbound routes; from limits it by
-// its class of service when an extension dials.
-func (thisRef *tracer) dialOut(number string, from *pbxapi.Object) {
-	emergency := slices.Contains(EmergencyNumbers, number)
-	route, sent, ok := thisRef.g.outbound(number)
-	if !ok {
-		thisRef.end("error", "no outbound route takes %s", number)
-		return
-	}
-	category := route.Outbound.Category
-	if from != nil && !emergency && category != pbxapi.CategoryEmergency {
-		allowed := []string{pbxapi.CategoryLocal, pbxapi.CategoryNational, pbxapi.CategoryMobile, pbxapi.CategoryInternational}
-		if cos, ok := thisRef.g.ByID[from.Extension.ClassOfServID]; ok {
-			allowed = cos.ClassOfServ.Allowed
-		}
-		if !slices.Contains(allowed, category) {
-			thisRef.step(route, pbxapi.KindOutbound, "takes %s as %s call", number, A(category))
-			thisRef.end("error", "the extension's class of service does not allow %s calls", category)
-			return
-		}
-	}
-	for _, id := range route.Outbound.TrunkIDs {
-		trunk, ok := thisRef.g.ByID[id]
-		if !ok || trunk.Disabled {
-			continue
-		}
-		thisRef.step(route, pbxapi.KindOutbound, "takes %s as %s call", number, A(category))
-		thisRef.end("external", "out through trunk %q as %s", trunk.Name, FormatFor(*trunk.Trunk, sent))
-		return
-	}
-	thisRef.step(route, pbxapi.KindOutbound, "takes %s", number)
-	thisRef.end("error", "none of its trunks is enabled")
-}
-
-// follow goes from d until the call ends.
-func (thisRef *tracer) follow(d pbxapi.Destination) {
-	visits := map[string]int{}
-	for steps := 0; steps < 100; steps++ {
-		switch d.Kind {
-		case pbxapi.DestHangup:
-			thisRef.end("hangup", "hung up")
-			return
-		case pbxapi.DestExternal:
-			if target, ok := thisRef.g.Dial[d.Number]; ok {
-				d = pbxapi.Destination{Kind: target.Kind, ID: target.ID}
-				continue
-			}
-			thisRef.dialOut(d.Number, nil)
-			return
-		}
-		o, ok := thisRef.g.ByID[d.ID]
-		if !ok {
-			thisRef.end("error", "%s %s is not there", d.Kind, d.ID)
-			return
-		}
-		visits[o.ID]++
-		if visits[o.ID] > 5 && !waits(o.Kind) || visits[o.ID] > 20 {
-			thisRef.end("loop", "the call goes round %s %q again and again", o.Kind, o.Name)
-			return
-		}
-		if o.Disabled {
-			thisRef.step(o, o.Kind, "is disabled")
-			thisRef.end("error", "the call fails")
-			return
-		}
-		next, done := thisRef.at1(o)
-		if done {
-			return
-		}
-		d = next
-	}
-	thisRef.end("loop", "the call takes more than 100 steps")
-}
-
-// at1 is what happens at o: where the call goes next, or that it ended.
-func (thisRef *tracer) at1(o pbxapi.Object) (pbxapi.Destination, bool) {
-	switch o.Kind {
-	case pbxapi.KindExtension:
-		e := o.Extension
-		voicemail := pbxapi.Destination{Kind: pbxapi.DestHangup}
-		if e.VoicemailID != "" {
-			voicemail = pbxapi.Destination{Kind: pbxapi.KindVoicemail, ID: e.VoicemailID}
-		}
-		or := func(d *pbxapi.Destination) pbxapi.Destination {
-			if d != nil {
-				return *d
-			}
-			return voicemail
-		}
-		switch {
-		case e.ForwardAlways != "":
-			thisRef.step(o, o.Kind, "%s forwards every call to %s", o.Number, e.ForwardAlways)
-			return pbxapi.Destination{Kind: pbxapi.DestExternal, Number: e.ForwardAlways}, false
-		case e.DND:
-			thisRef.step(o, o.Kind, "%s is on do not disturb: as busy", o.Number)
-			if e.ForwardBusy != "" {
-				return pbxapi.Destination{Kind: pbxapi.DestExternal, Number: e.ForwardBusy}, false
-			}
-			return or(e.OnBusy), false
-		case len(thisRef.g.Devices[o.ID]) == 0:
-			thisRef.step(o, o.Kind, "%s has no device: unavailable", o.Number)
-			return or(e.OnUnavailable), false
-		}
-		thisRef.step(o, o.Kind, "rings %s's %d device(s) for %ds", o.Number, len(thisRef.g.Devices[o.ID]), e.RingSeconds)
-		if thisRef.in.Answer {
-			thisRef.end("answered", "%s %q answers", o.Number, o.Name)
-			return pbxapi.Destination{}, true
-		}
-		if e.ForwardNoAnswer != "" {
-			thisRef.step(o, o.Kind, "no answer: forwarded to %s", e.ForwardNoAnswer)
-			return pbxapi.Destination{Kind: pbxapi.DestExternal, Number: e.ForwardNoAnswer}, false
-		}
-		thisRef.step(o, o.Kind, "no answer")
-		return or(e.OnNoAnswer), false
-	case pbxapi.KindRingGroup:
-		g := o.RingGroup
-		thisRef.step(o, o.Kind, "rings %d member(s), %s, for %ds", len(g.Members), g.Strategy, g.RingSeconds)
-		if thisRef.in.Answer {
-			thisRef.end("answered", "a member of %q answers", o.Name)
-			return pbxapi.Destination{}, true
-		}
-		thisRef.step(o, o.Kind, "no answer")
-		return g.OnNoAnswer, false
-	case pbxapi.KindIVR:
-		v := o.IVR
-		greeting := "no greeting"
-		if prompt, ok := thisRef.g.ByID[v.GreetingID]; ok {
-			greeting = fmt.Sprintf("%q", prompt.Name)
-		}
-		if thisRef.digits >= len(thisRef.in.Digits) {
-			thisRef.step(o, o.Kind, "plays %s, waits %ds for digits %d time(s): none", greeting, v.TimeoutSeconds, v.Retries+1)
-			return v.OnTimeout, false
-		}
-		pressed := thisRef.in.Digits[thisRef.digits]
-		thisRef.digits++
-		for _, option := range v.Options {
-			if option.Digits == pressed {
-				thisRef.step(o, o.Kind, "plays %s; the caller presses %s", greeting, pressed)
-				return option.Destination, false
-			}
-		}
-		if target, ok := thisRef.g.Dial[pressed]; ok && v.DirectDial {
-			thisRef.step(o, o.Kind, "plays %s; the caller dials %s directly", greeting, pressed)
-			return pbxapi.Destination{Kind: target.Kind, ID: target.ID}, false
-		}
-		thisRef.step(o, o.Kind, "plays %s; the caller presses %s, which is no option", greeting, pressed)
-		return v.OnInvalid, false
-	case pbxapi.KindTimeCondition:
-		c := o.TimeCondition
-		switch c.Override {
-		case pbxapi.OverrideOpen:
-			thisRef.step(o, o.Kind, "forced open")
-			return c.Open, false
-		case pbxapi.OverrideClosed:
-			thisRef.step(o, o.Kind, "forced closed")
-			return c.Closed, false
-		}
-		schedule, ok := thisRef.g.ByID[c.ScheduleID]
-		if !ok {
-			thisRef.end("error", "its schedule is not there")
-			return pbxapi.Destination{}, true
-		}
-		open, why := Open(*schedule.Schedule, thisRef.at)
-		at := thisRef.at
-		if location, err := time.LoadLocation(schedule.Schedule.TimeZone); err == nil {
-			at = at.In(location) // as the schedule reads it
-		}
-		thisRef.step(o, o.Kind, "%s at %s: %s", schedule.Name, at.Format("Mon 2006-01-02 15:04 MST"), why)
-		if open {
-			return c.Open, false
-		}
-		return c.Closed, false
-	case pbxapi.KindAnnouncement:
-		prompt := thisRef.g.ByID[o.Announcement.PromptID]
-		thisRef.step(o, o.Kind, "plays %q", prompt.Name)
-		return o.Announcement.Then, false
-	case pbxapi.KindVoicemail:
-		thisRef.step(o, o.Kind, "takes a message")
-		thisRef.end("voicemail", "the caller leaves a message in %q", o.Name)
-		return pbxapi.Destination{}, true
-	case pbxapi.KindHTTPLookup:
-		thisRef.step(o, o.Kind, "asks %s; a trace cannot know the answer, so it follows the default", o.HTTPLookup.URL)
-		return o.HTTPLookup.Default, false
-	case pbxapi.KindProgram:
-		thisRef.step(o, o.Kind, "hands the call to program %q", o.Program.Program)
-		thisRef.end("program", "the program drives the call from here")
-		return pbxapi.Destination{}, true
-	}
-	thisRef.end("error", "%s %q takes no calls", o.Kind, o.Name)
-	return pbxapi.Destination{}, true
 }
