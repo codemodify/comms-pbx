@@ -47,7 +47,7 @@ func New(store *store.Store, version string) *Service {
 func (thisRef *Service) SetClients(clients Clients) { thisRef.clients = clients }
 
 // The APIs, each a value of its own because their method names overlap.
-func (thisRef *Service) Auth() pbxapi.Auth { return authAPI{thisRef} }
+func (thisRef *Service) Auth() pbxapi.Auth       { return authAPI{thisRef} }
 func (thisRef *Service) System() pbxapi.System   { return systemAPI{thisRef} }
 func (thisRef *Service) Tenants() pbxapi.Tenants { return tenantsAPI{thisRef} }
 func (thisRef *Service) Users() pbxapi.Users     { return usersAPI{thisRef} }
