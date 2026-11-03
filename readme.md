@@ -27,14 +27,16 @@ on the local [goframework.io](https://goframework.io).
 - The web UI, served by pbxd: the same pages as the terminal UI, in a
   browser (plain TypeScript on goframework's TypeScript client, its stubs
   generated from pbxapi; a strict Content-Security-Policy).
-- SIP and media: built in goframework.io (design P13); the desktop UI
-  next.
+- The desktop UI, `pbx-gui`, on goframework's desktop-ui: the same pages
+  in a window (Wayland, X11, Windows, macOS); `--headless` paints it into
+  a PNG.
+- SIP and media: built in goframework.io (design P13).
 
 ## Build
 
 ```sh
 python3 ~/go/src/goframework.io/tools/app-workspace.py .   # once: go.work over the local goframework
-./build.sh                                                 # bin/pbxd, bin/pbxctl, bin/pbx-tui
+./build.sh                                                 # bin/pbxd, bin/pbxctl, bin/pbx-tui, bin/pbx-gui
 ./build.sh web                                             # the web UI's page too (tsc, esbuild)
 GOPROXY=off go test ./...
 ```
@@ -82,7 +84,7 @@ The web UI: give pbxd a WebSocket listener and a page listener in
 (On a server: `"wss://0.0.0.0:7444/clients"`, `"web": {"listen": ":443",
 "url": "https://pbx.example.com"}` and `"tls"`.)
 
-Or in a terminal: `bin/pbx-tui` (on pbxd's machine), `bin/pbx-tui --daemon
+Or in a window: `bin/pbx-gui`, the same flags as the TUI. Or in a terminal: `bin/pbx-tui` (on pbxd's machine), `bin/pbx-tui --daemon
 wss://pbx.example.com:7444/clients` (elsewhere; it asks to sign in).
 
 Clients on other machines sign in first:
