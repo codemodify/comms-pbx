@@ -49,8 +49,9 @@ func start(t *testing.T) pbx {
 	pbx := service.New(db, "test")
 	socket := "unix://" + filepath.Join(folder, "pbxd.sock")
 	clients := clienthost.NewClients(clienthost.ClientsConfig{
-		Listen: []string{socket, "ws://127.0.0.1:0/clients"},
-		Admit:  pbx.Admit,
+		Listen:       []string{socket, "ws://127.0.0.1:0/clients"},
+		LocalSockets: true,
+		Admit:        pbx.Admit,
 	},
 		protocol.Implement[pbxapi.Auth](pbx.Auth(), pbxapi.Version),
 		protocol.Implement[pbxapi.System](pbx.System(), pbxapi.Version),

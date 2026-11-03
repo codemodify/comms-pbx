@@ -37,7 +37,7 @@ func pbxd(t *testing.T) string {
 	t.Cleanup(func() { db.Close() })
 	pbx := service.New(db, "test")
 	socket := "unix://" + filepath.Join(folder, "pbxd.sock")
-	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{socket}, Admit: pbx.Admit},
+	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{socket}, LocalSockets: true, Admit: pbx.Admit},
 		protocol.Implement[pbxapi.Auth](pbx.Auth(), pbxapi.Version),
 		protocol.Implement[pbxapi.System](pbx.System(), pbxapi.Version),
 		protocol.Implement[pbxapi.Tenants](pbx.Tenants(), pbxapi.Version),

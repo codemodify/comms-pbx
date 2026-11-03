@@ -186,8 +186,9 @@ func main() {
 				Listen:  config.Listen,
 				TLS:     config.TLS,
 				Origins: origins,
-				Admit:   pbx.Admit, // the Unix socket's clients are the machine's administrator
-
+				// the Unix socket's clients are the machine's administrator
+				LocalSockets: true,
+				Admit:        pbx.Admit,
 			},
 				app.Implement[pbxapi.Auth](pbx.Auth(), pbxapi.Version),
 				app.Implement[pbxapi.System](pbx.System(), pbxapi.Version),

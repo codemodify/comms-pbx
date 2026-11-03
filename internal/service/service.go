@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"regexp"
 	"strings"
 	"time"
@@ -62,20 +61,16 @@ const (
 	sessionPrefix = "session:"
 )
 
-// Admit is pbxd's ClientsConfig.Admit: a client presenting a token comes in
-// as its session; one presenting nothing comes in as the machine's
-// administrator on the Unix socket, as anonymous (who may only sign in)
-// anywhere else. A token that does not open a live session is refused.
+// Admit is pbxd's ClientsConfig.Admit, beside LocalSockets (the Unix
+// socket's clients presenting nothing are the machine's administrator,
+// admitted before Admit is asked): a client presenting a token comes in as
+// its session, one presenting nothing as anonymous (who may only sign in).
+// A token that does not open a live session is refused.
 //
-// pbxd does not use ClientsConfig.Local, which admits clients of ws://
-// loopback listeners too: behind a reverse proxy on the same machine those
-// are anyone (goframework-gaps.md #11). A Unix socket's client is known by
-// its address, which is never a host and port.
+// Not Local, which admits clients of ws:// loopback listeners too: behind a
+// reverse proxy on the same machine those are anyone.
 func (thisRef *Service) Admit(credentials clienthost.Credentials) (string, error) {
 	if credentials.Token == "" {
-		if _, _, err := net.SplitHostPort(credentials.Address); err != nil {
-			return clienthost.LocalIdentity, nil
-		}
 		return anonymous, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
