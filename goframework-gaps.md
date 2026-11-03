@@ -7,7 +7,7 @@ New findings are appended under **Open** as they turn up; numbers are
 never reused, so a number always means the same gap.
 
 comms-pbx builds against the local goframework.io workspace at
-`~/go/src/goframework.io`, last checked at **bb17675** (2026-11-03).
+`~/go/src/goframework.io`, last checked at **144b817** (2026-11-03).
 
 Entries #1–#10 were found during research
 ([docs/research/pbx.md](docs/research/pbx.md)), before any code: each is
@@ -17,22 +17,18 @@ search of its sources. They will be re-checked against code once
 comms-pbx uses the modules around them, and some may be withdrawn if the
 design review keeps the feature out of scope.
 
-## Where the framework stands (2026-11-03, 04:30)
+## Where the framework stands (2026-11-03, midday)
 
-Read from goframework.io's todo.md, telephony.md, media.md and auth.md
-at 6855516:
-- #1–#7: accepted the same night, to be built in-house as
-  `networking-sip`, `-sdp`, `-rtp`, `-stun`, `-turn`, `-ice`, `-dtls`,
-  `-webrtc`, `codecs-audio-*`, `audio-dsp`, `system-audio-*`;
-  **designed** in telephony.md and media.md (every point of "What pbxd
-  needs" below mapped, the policy left to pbxd), nothing built yet.
-  Wave 1 is pbxd's first calls: the SIP core, SDP, RTP, G.711, audio-dsp.
-- #8: fixed by `data-sql`, adopted (see Fixed).
-- #9: the `auth-*` family designed in auth.md.
-- #10: SMTP and schedules: dispatched (SMTP after checking comms-mail's
-  port), not designed yet.
-- #11: added to the app-spec agent's queue.
-- #12: filed 03:56, not answered yet.
+Read from goframework.io's todo.md and its modules at 144b817:
+- #1: `networking-sip` part 1 built (messages, flows over UDP, TCP, TLS,
+  WS, WSS, the transactions, digest both ways), `networking-sdp` built;
+  part 2 next (dialogs, forking, **the registrar's parts**,
+  subscriptions, RFC 3263). pbxd's registration waits for part 2.
+- #2: `networking-rtp` not built yet: calls with audio wait for it.
+- #3: `networking-stun`, `-turn` (client), `-ice` exist.
+- #5: `codecs-audio-g711` and `-cn` built; Opus's decoder dispatched.
+- #6, #7: `audio-dsp` and `system-audio-*` dispatched.
+- #8–#12: fixed, and adopted where pbxd uses them (see Fixed).
 
 ## Open
 
@@ -122,73 +118,6 @@ Audio on macOS, WASAPI on Windows, sndio on OpenBSD.
 Would fix it: `system-audio` (spec + per-OS sources like system-process-*):
 list devices, open duplex streams with a callback per frame, device
 change events; echo cancellation can come later.
-
-### 9. No authentication building blocks
-
-Same as comms-chat-team's gap #4 (still open at bb17675). comms-pbx needs
-password hashing and TOTP for admin and user sign-in, tokens for remote
-UIs, and OIDC sign-in later. (SIP digest authentication belongs with #1.)
-
-### 10. No SMTP sender, no recurring schedules
-
-- **SMTP**: no module sends e-mail (a search for `smtp` finds nothing).
-  Voicemail-to-e-mail, missed-call and 911-dialled notifications, and
-  fraud alerts need it: SMTP submission (587 with STARTTLS, 465) with
-  auth, MIME with attachments, a retry queue. Any server application
-  sending notifications needs the same.
-- **Schedules**: xtend-time does calendar arithmetic but has no recurring
-  rules. Time conditions ("Mon–Fri 09:00–17:30, closed on public
-  holidays, in Europe/Berlin") need recurrence (iCalendar RRULE,
-  RFC 5545), a "is this instant inside the schedule / when does it next
-  change" query, and import of holiday calendars (ICS). Backups, reports
-  and wake-up calls need cron-like schedules.
-
-Would fix it: `networking-smtp` (client), and `xtend-time` schedules or a
-`calendar` module with RRULE and ICS reading.
-
-### 11. Local cannot be limited to Unix sockets; Credentials do not name the listener
-
-Found building pbxd (milestone 1), at bb17675. `ClientsConfig.Local`
-admits clients presenting nothing at `unix://` sockets **and** at `ws://`
-listeners on the loopback interface, as `LocalIdentity`. app.md says why
-the second is risky ("a proxy on this machine passing other machines'
-connections on to a ws:// listener ... makes them local too"), and a PBX
-is exactly where that happens: the web UI's WebSocket behind nginx or
-Caddy on the same box. pbxd wants the Unix socket's clients to be the
-machine's administrator and nobody else, and cannot say so.
-
-So pbxd leaves Local off and decides in `Admit`. But `Credentials` do not
-say which listener a client came through; pbxd infers a socket's client
-from `Address` not parsing as host and port, which the readme states
-("empty or the socket's over a Unix socket") but which reads as a guess.
-
-Would fix it, either or both:
-- `Local` per listener, or `LocalSockets bool` beside it, covering
-  `unix://` only;
-- `Credentials.Listener` (the address as configured) and
-  `Credentials.Network` (`"unix"`, `"tcp"`), so Admit decides on facts.
-
-### 12. TypeScript stubs do not compile for an API named Session (or Caller, Implementation, ...)
-
-Found building pbxd's web UI, at 4c9f92a. `go run goframework.io/app-plugin/stub
--typescript ... Session ...` writes
-
-```ts
-import type { Caller, CallOptions, HandlerContext, Implementation, Session } from "app-client-typescript";
-...
-export interface Session { SignIn(...): ...; ... }
-```
-
-and tsc refuses it: "TS2440: Import declaration conflicts with local
-declaration of 'Session'", then every use of the API's interface reads the
-client's `Session` instead. An API named `Caller`, `CallOptions`,
-`HandlerContext` or `Implementation` breaks the same way; `Session` is the
-likely one (sign-in APIs). The Go stubs have no such problem.
-
-comms-pbx renamed its API to `Auth`. Would fix it: the generator importing
-the client's names under aliases no API can take (`import type * as
-appclient from "app-client-typescript"`, then `appclient.Caller`), or
-refusing such a name with a message naming the interface.
 
 ## What pbxd needs of #1–#7 and #10 (for the telephony design note)
 
@@ -319,13 +248,16 @@ here is pbxd's policy.
 ### networking-smtp and schedules (#10)
 - SMTP: voicemail-to-e-mail with the recording attached (WAV), missed-call
   and emergency-call (Kari's Law) notifications; a queue that retries.
-- Schedules: comms-pbx's own (internal/model's `Open`: weekly hours in a
-  time zone less closed date ranges) moves onto xtend-time's when it
-  exists; importing public holidays from .ics through
-  codecs-text-icalendar is what admins will ask for next.
+- Schedules: on xtend-time's since 2026-11-03 (Fixed, #10); importing
+  public holidays from .ics through codecs-text-icalendar is what admins
+  will ask for next.
 
 ## Fixed
 
 | # | Gap | Fixed by | Checked in comms-pbx |
 | --- | --- | --- | --- |
 | 8 | No database module for an application's own data (as comms-chat-team's #2) | data-sql (built 2026-11-03) | internal/store opens SQLite through `datasql.Open`, its schema in embedded migrations (`ReadMigrations`, `Migrate`), a database made before adopted from its user_version (`Baseline`), every change in `Update` (retried, one writer, readers beside it), errors told apart by `KindOf`; its tests, the service's under -race, and a pbxd reopening the night's database |
+| 9 | No authentication building blocks (as comms-chat-team's #4) | the auth-* family: auth-password, auth-totp, auth-oauth2, auth-oidc (built 2026-11-03) | internal/auth hashes and verifies passwords with auth-password's `Hasher` (Argon2id at the defaults, rehash on sign-in, `VerifyMissing` for unknown logins); the password rule and session tokens stay pbxd's (auth.md leaves sessions to the application). TOTP and OIDC wait for pbxd's 2FA and SSO. PBKDF2 hashes made before are not read (auth.md leaves PBKDF2 out); nothing was deployed, so none needed |
+| 10 | No SMTP sender, no recurring schedules | networking-smtp; xtend-time's schedules and codecs-text-icalendar (built 2026-11-03) | schedules: internal/model's `Open` is xtend-time's `Schedule.At` (hours past midnight, DST by RFC 5545's rule, the next change in Trace's words); tested across the night DST ends. SMTP waits for voicemail-to-e-mail |
+| 11 | Local cannot be limited to Unix sockets; Credentials do not name the listener | app-spec: `ClientsConfig.LocalSockets`, `Credentials.Listener` and `Network` | pbxd sets `LocalSockets` and its Admit no longer infers a socket's client from its address; the service's tests (the socket's client the administrator, a ws:// loopback client anonymous) and the GUI's |
+| 12 | TypeScript stubs do not compile for an API named Session (or Caller, Implementation, ...) | app-plugin 31cf02e, app-client-typescript 78e766b | pbxapi.ts regenerated and built; the API stays `Auth` (a rename would change every client for nothing) |
