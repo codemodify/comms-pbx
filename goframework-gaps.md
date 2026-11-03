@@ -17,6 +17,23 @@ search of its sources. They will be re-checked against code once
 comms-pbx uses the modules around them, and some may be withdrawn if the
 design review keeps the feature out of scope.
 
+## Where the framework stands (2026-11-03, 04:30)
+
+Read from goframework.io's todo.md, telephony.md, media.md and auth.md
+at 6855516:
+- #1–#7: accepted the same night, to be built in-house as
+  `networking-sip`, `-sdp`, `-rtp`, `-stun`, `-turn`, `-ice`, `-dtls`,
+  `-webrtc`, `codecs-audio-*`, `audio-dsp`, `system-audio-*`;
+  **designed** in telephony.md and media.md (every point of "What pbxd
+  needs" below mapped, the policy left to pbxd), nothing built yet.
+  Wave 1 is pbxd's first calls: the SIP core, SDP, RTP, G.711, audio-dsp.
+- #8: `data-sql` being built (dialects and errors so far, no Open yet).
+- #9: the `auth-*` family designed in auth.md.
+- #10: SMTP and schedules: dispatched (SMTP after checking comms-mail's
+  port), not designed yet.
+- #11: added to the app-spec agent's queue.
+- #12: filed 03:56, not answered yet.
+
 ## Open
 
 ### 1. No SIP stack

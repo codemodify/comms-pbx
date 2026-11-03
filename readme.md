@@ -30,7 +30,15 @@ on the local [goframework.io](https://goframework.io).
 - The desktop UI, `pbx-gui`, on goframework's desktop-ui: the same pages
   in a window (Wayland, X11, Windows, macOS); `--headless` paints it into
   a PNG.
-- SIP and media: built in goframework.io (design P13).
+- The call engine (design P14): the call flow run against call legs,
+  ring group strategies, IVRs, forwarding, classes of service, HTTP
+  lookups and programs; Trace is the engine on simulated legs. The
+  registrar's policy side (tenants by SIP domain, credentials, the
+  location service), a built-in fail2ban, call detail records, and
+  Calls and Phones pages in every UI.
+- SIP and media: being built in goframework.io (design P13; its
+  telephony.md); pbxd's SIP and WebRTC legs plug into the engine and the
+  registrar when they land.
 
 ## Build
 
