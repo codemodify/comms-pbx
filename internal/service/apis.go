@@ -235,6 +235,9 @@ func (thisRef tenantsAPI) Update(ctx context.Context, in pbxapi.Tenant) (pbxapi.
 		return pbxapi.Tenant{}, err
 	}
 	thisRef.changed(ctx, pbxapi.Change{Kind: "tenant", ID: tenant.ID, TenantID: tenant.ID, Op: "updated"})
+	if err := thisRef.reloadDirectory(ctx, tenant.ID); err != nil {
+		return pbxapi.Tenant{}, err
+	}
 	if tenant.Disabled {
 		go thisRef.closeEnded(context.WithoutCancel(ctx))
 	}
@@ -260,6 +263,9 @@ func (thisRef tenantsAPI) Delete(ctx context.Context, id string) error {
 	}
 	if err := thisRef.record(ctx, p, "", "tenant.delete", "tenant/"+id, tenant.Slug); err != nil {
 		return err
+	}
+	if thisRef.telephony.Directory != nil {
+		thisRef.telephony.Directory.Forget(id)
 	}
 	go thisRef.closeEnded(context.WithoutCancel(ctx))
 	return nil

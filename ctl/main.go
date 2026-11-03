@@ -108,6 +108,10 @@ type traceFlags struct {
 	Answer    bool   `flagName:"answer" flagDescription:"rung phones answer; nobody does otherwise"`
 }
 
+type addressFlags struct {
+	Address string `flagName:"address" flagRequired:"true" flagDescription:"the banned address"`
+}
+
 type auditFlags struct {
 	Tenant string `flagName:"tenant" flagDescription:"the tenant's slug; everything a provider may see without one"`
 	Limit  int    `flagName:"limit" flagDefault:"50" flagDescription:"how many entries, newest first"`
@@ -145,6 +149,9 @@ func command() (*cliflags.Command, error) {
 			&cliflags.Command{Name: "audit", Description: "the log of changes", Flags: &auditFlags{}, Handler: run(audit)},
 			&cliflags.Command{Name: "check", Description: "what is wrong or odd in a tenant's call flow", Flags: &checkFlags{}, Handler: run(check)},
 			&cliflags.Command{Name: "trace", Description: "what a call would do, step by step", Flags: &traceFlags{}, Handler: run(trace)},
+			&cliflags.Command{Name: "registrations", Description: "where a tenant's devices are registered", Flags: &checkFlags{}, Handler: run(registrations)},
+			&cliflags.Command{Name: "bans", Description: "the sources banned for failing to authenticate", Handler: run(bans)},
+			&cliflags.Command{Name: "unban", Description: "lift a ban", Flags: &addressFlags{}, Handler: run(unban)},
 			tenants, users, objects),
 		objects.AddCommand(
 			&cliflags.Command{Name: "list", Description: "a tenant's objects", Flags: &objectsListFlags{}, Handler: run(objectsList)},
@@ -177,6 +184,7 @@ type ctl struct {
 	users   pbxapi.Users
 	audit   pbxapi.Audit
 	config  pbxapi.Config
+	live    pbxapi.Live
 }
 
 func run(handler func(*ctl, *cliflags.Invocation) error) func(*cliflags.Invocation) error {
@@ -197,7 +205,7 @@ func run(handler func(*ctl, *cliflags.Invocation) error) func(*cliflags.Invocati
 		}
 		defer connection.Close()
 		return handler(&ctl{ctx, globals, pbxapi.NewAuth(connection), pbxapi.NewSystem(connection),
-			pbxapi.NewTenants(connection), pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection)}, invocation)
+			pbxapi.NewTenants(connection), pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection), pbxapi.NewLive(connection)}, invocation)
 	}
 }
 
@@ -649,4 +657,42 @@ func trace(thisRef *ctl, invocation *cliflags.Invocation) error {
 		}
 		fmt.Fprintf(w, "\t\t\t→ %s\n", result.End)
 	})
+}
+
+func registrations(thisRef *ctl, invocation *cliflags.Invocation) error {
+	tenant, err := thisRef.tenant(invocation.Flags.(*checkFlags).Tenant)
+	if err != nil {
+		return err
+	}
+	list, err := thisRef.live.Registrations(thisRef.ctx, tenant.ID)
+	if err != nil {
+		return err
+	}
+	return thisRef.show(list, func(w *tabwriter.Writer) {
+		if len(list) == 0 {
+			fmt.Fprintln(w, "no device is registered")
+		}
+		for _, r := range list {
+			fmt.Fprintf(w, "%s\t%s\t%s/%s\t%s\tuntil %s\n", r.DeviceID, r.Contact, r.Source, r.Transport, r.UserAgent, r.Expires.Local().Format(time.TimeOnly))
+		}
+	})
+}
+
+func bans(thisRef *ctl, _ *cliflags.Invocation) error {
+	list, err := thisRef.live.Bans(thisRef.ctx)
+	if err != nil {
+		return err
+	}
+	return thisRef.show(list, func(w *tabwriter.Writer) {
+		if len(list) == 0 {
+			fmt.Fprintln(w, "no source is banned")
+		}
+		for _, b := range list {
+			fmt.Fprintf(w, "%s\tuntil %s\t%s\t(ban %d today)\n", b.Address, b.Until.Local().Format(time.DateTime), b.Reason, b.Count)
+		}
+	})
+}
+
+func unban(thisRef *ctl, invocation *cliflags.Invocation) error {
+	return thisRef.live.Unban(thisRef.ctx, invocation.Flags.(*addressFlags).Address)
 }

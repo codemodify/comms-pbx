@@ -191,6 +191,17 @@ func (thisRef configAPI) PutMany(ctx context.Context, in []pbxapi.Object) ([]pbx
 	if err != nil {
 		return nil, err
 	}
+	reload := map[string]bool{}
+	for _, o := range kept {
+		if o.Kind == pbxapi.KindDevice {
+			reload[o.TenantID] = true
+		}
+	}
+	for tenantID := range reload {
+		if err := thisRef.reloadDirectory(ctx, tenantID); err != nil {
+			return nil, err
+		}
+	}
 	for i, o := range kept {
 		if err := thisRef.record(ctx, p, o.TenantID, "object."+strings.TrimSuffix(ops[i], "d"), o.Kind+"/"+o.ID, o.Name); err != nil {
 			return nil, err
@@ -247,6 +258,14 @@ func (thisRef configAPI) Delete(ctx context.Context, id string) error {
 	}
 	if err := thisRef.store.DeleteObject(ctx, id); err != nil {
 		return err
+	}
+	if o.Kind == pbxapi.KindDevice {
+		if err := thisRef.reloadDirectory(ctx, o.TenantID); err != nil {
+			return err
+		}
+		if thisRef.telephony.Location != nil {
+			thisRef.telephony.Location.Unregister(o.ID)
+		}
 	}
 	if err := thisRef.record(ctx, p, o.TenantID, "object.delete", o.Kind+"/"+o.ID, o.Name); err != nil {
 		return err

@@ -1,0 +1,40 @@
+package pbxapi
+
+import (
+	"context"
+	"time"
+)
+
+//go:generate go run goframework.io/app-plugin/stub Live
+
+// Live is what is happening now: where devices are registered, which
+// sources are banned. Calls and queues join it with the call engine's legs.
+type Live interface {
+	// Registrations are a tenant's registered devices: admins and
+	// operators see the tenant's, users their own.
+	Registrations(ctx context.Context, tenantID string) ([]Registration, error)
+	// Bans are the sources banned for failing to authenticate (providers).
+	Bans(ctx context.Context) ([]Ban, error)
+	// Unban lifts a ban (providers).
+	Unban(ctx context.Context, address string) error
+}
+
+// Registration is a device registered at a contact.
+type Registration struct {
+	DeviceID    string    `json:"deviceId"`
+	ExtensionID string    `json:"extensionId"`
+	Contact     string    `json:"contact"`
+	Source      string    `json:"source"`
+	Transport   string    `json:"transport"`
+	UserAgent   string    `json:"userAgent,omitempty"`
+	Registered  time.Time `json:"registered"`
+	Expires     time.Time `json:"expires"`
+}
+
+// Ban is a source banned until a time.
+type Ban struct {
+	Address string    `json:"address"`
+	Until   time.Time `json:"until"`
+	Reason  string    `json:"reason"`
+	Count   int       `json:"count"`
+}

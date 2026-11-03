@@ -24,6 +24,13 @@ export interface AuditQuery {
 	before?: number;
 }
 
+export interface Ban {
+	address: string;
+	until: string;
+	reason: string;
+	count: number;
+}
+
 export interface Change {
 	kind: string;
 	id: string;
@@ -203,6 +210,17 @@ export interface Prompt {
 	language?: string;
 	text?: string;
 	file?: string;
+}
+
+export interface Registration {
+	deviceId: string;
+	extensionId: string;
+	contact: string;
+	source: string;
+	transport: string;
+	userAgent?: string;
+	registered: string;
+	expires: string;
 }
 
 export interface RingGroup {
@@ -464,6 +482,25 @@ export function newConfig(caller: Caller): Config {
 	};
 }
 
+export const LiveAPI = "github.com/codemodify/comms-pbx/pbxapi.Live";
+export const LiveVersion = "0.1.0";
+
+export interface Live {
+	Bans(options?: CallOptions): Promise<Ban[] | null>;
+	Registrations(input: string, options?: CallOptions): Promise<Registration[] | null>;
+	Unban(input: string, options?: CallOptions): Promise<void>;
+}
+
+// newLive returns a Live whose methods call the side that offers it.
+export function newLive(caller: Caller): Live {
+	caller.use(LiveAPI, LiveVersion);
+	return {
+		Bans: (options?: CallOptions) => caller.call(LiveAPI + ".Bans", {}, "value", options) as Promise<Ban[] | null>,
+		Registrations: (input: string, options?: CallOptions) => caller.call(LiveAPI + ".Registrations", { value: input }, "value", options) as Promise<Registration[] | null>,
+		Unban: (input: string, options?: CallOptions) => caller.call(LiveAPI + ".Unban", { value: input }, "none", options) as Promise<void>,
+	};
+}
+
 // The events Config's side publishes.
 export const ChangedEvent = "pbx.changed";
 
@@ -604,6 +641,26 @@ export function implementConfig(implementation: ConfigImplementation): Implement
 			PutMany: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.PutMany(input as Object[] | null, context) },
 			Trace: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Trace(input as TraceInput, context) },
 			UsedBy: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.UsedBy(input as string, context) },
+		},
+	};
+}
+
+// LiveImplementation is Live as a client implements it, to offer it.
+export interface LiveImplementation {
+	Bans(context: HandlerContext): Promise<Ban[] | null> | Ban[] | null;
+	Registrations(input: string, context: HandlerContext): Promise<Registration[] | null> | Registration[] | null;
+	Unban(input: string, context: HandlerContext): Promise<void> | void;
+}
+
+// implementLive offers implementation as Live, to the side that calls it.
+export function implementLive(implementation: LiveImplementation): Implementation {
+	return {
+		api: LiveAPI,
+		version: LiveVersion,
+		functions: {
+			Bans: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Bans(context) },
+			Registrations: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Registrations(input as string, context) },
+			Unban: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Unban(input as string, context) },
 		},
 	};
 }

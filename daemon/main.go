@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -30,6 +31,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codemodify/comms-pbx/internal/guard"
+	"github.com/codemodify/comms-pbx/internal/registrar"
 	"github.com/codemodify/comms-pbx/internal/service"
 	"github.com/codemodify/comms-pbx/internal/store"
 	"github.com/codemodify/comms-pbx/internal/wui"
@@ -70,6 +73,20 @@ type Config struct {
 	Database string `json:"database,omitempty"`
 	// Web serves the web UI's page, when given.
 	Web *Web `json:"web,omitempty"`
+	// SIP is how phones reach the PBX (milestone 2 on: design P13).
+	SIP SIP `json:"sip,omitempty"`
+}
+
+// SIP are the telephony settings.
+type SIP struct {
+	// Domain is the base of tenants' SIP domains: phones of tenant acme
+	// register to acme.<Domain>.
+	Domain string `json:"domain,omitempty"`
+	// DefaultTenant is the slug of the tenant any other domain (the PBX's
+	// address) belongs to: a one-company install's.
+	DefaultTenant string `json:"defaultTenant,omitempty"`
+	// Allow are networks the guard never bans (the office, the carrier).
+	Allow []string `json:"allow,omitempty"`
 }
 
 // Web is where pbxd serves the web UI's page.
@@ -115,6 +132,7 @@ func main() {
 	var db *store.Store
 	var clients *app.Clients
 	var web *httpserver.Server
+	var telephony service.Telephony
 	app.Run(app.App[Config]{
 		Name:    "pbxd",
 		Version: Version,
@@ -132,6 +150,23 @@ func main() {
 				return err
 			}
 			pbx := service.New(db, Version)
+			var allow []netip.Prefix
+			for _, network := range config.SIP.Allow {
+				prefix, err := netip.ParsePrefix(network)
+				if err != nil {
+					db.Close()
+					return fmt.Errorf("sip: allow %q: %w", network, err)
+				}
+				allow = append(allow, prefix)
+			}
+			telephony = service.Telephony{Directory: registrar.NewDirectory(), Location: registrar.NewLocation(), Guard: guard.New(guard.Settings{Allow: allow})}
+			telephony.Guard.OnBan = func(ban guard.Ban) {
+				a.Log.Warningf("banned %s until %s: %s", ban.Address, ban.Until.Format(time.DateTime), ban.Reason)
+			}
+			if err := pbx.SetTelephony(ctx, telephony); err != nil {
+				db.Close()
+				return err
+			}
 			origins := config.Origins
 			var page http.Handler
 			if config.Web != nil {
@@ -153,6 +188,7 @@ func main() {
 				app.Implement[pbxapi.Users](pbx.Users(), pbxapi.Version),
 				app.Implement[pbxapi.Audit](pbx.Audit(), pbxapi.Version),
 				app.Implement[pbxapi.Config](pbx.Config(), pbxapi.Version),
+				app.Implement[pbxapi.Live](pbx.Live(), pbxapi.Version),
 			)
 			pbx.SetClients(clients)
 			if err := clients.Start(ctx, app.Info{Name: a.Name, Version: a.Version}, a.LogPipe()); err != nil {
@@ -184,14 +220,18 @@ func main() {
 			return nil
 		},
 		Run: func(ctx context.Context, a *app.Context[Config]) error {
-			// expired sessions are forgotten hourly
-			ticker := time.NewTicker(time.Hour)
+			// expired registrations are forgotten each minute, expired
+			// sessions each hour
+			ticker := time.NewTicker(time.Minute)
 			defer ticker.Stop()
-			for {
-				if n, err := db.DeleteExpiredSessions(ctx, time.Now()); err != nil && ctx.Err() == nil {
-					a.Log.Warningf("forgetting expired sessions: %v", err)
-				} else if n > 0 {
-					a.Log.Infof("forgot %d expired sessions", n)
+			for minutes := 0; ; minutes++ {
+				telephony.Location.Expire()
+				if minutes%60 == 0 {
+					if n, err := db.DeleteExpiredSessions(ctx, time.Now()); err != nil && ctx.Err() == nil {
+						a.Log.Warningf("forgetting expired sessions: %v", err)
+					} else if n > 0 {
+						a.Log.Infof("forgot %d expired sessions", n)
+					}
 				}
 				select {
 				case <-ctx.Done():

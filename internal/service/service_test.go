@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codemodify/comms-pbx/internal/guard"
+	"github.com/codemodify/comms-pbx/internal/registrar"
 	"github.com/codemodify/comms-pbx/internal/service"
 	"github.com/codemodify/comms-pbx/internal/store"
 	"github.com/codemodify/comms-pbx/pbxapi"
@@ -24,8 +26,12 @@ type pbx struct {
 	socket, network string
 }
 
+// telephony is the SIP side's state of the pbxd start makes last.
+var telephony service.Telephony
+
 func start(t *testing.T) pbx {
 	t.Helper()
+	telephony = service.Telephony{Directory: registrar.NewDirectory(), Location: registrar.NewLocation(), Guard: guard.New(guard.Settings{})}
 	ctx := context.Background()
 	folder, err := os.MkdirTemp("", "pbx") // short: a socket's path has at most 108 bytes
 	if err != nil {
@@ -49,8 +55,12 @@ func start(t *testing.T) pbx {
 		protocol.Implement[pbxapi.Users](pbx.Users(), pbxapi.Version),
 		protocol.Implement[pbxapi.Audit](pbx.Audit(), pbxapi.Version),
 		protocol.Implement[pbxapi.Config](pbx.Config(), pbxapi.Version),
+		protocol.Implement[pbxapi.Live](pbx.Live(), pbxapi.Version),
 	)
 	pbx.SetClients(clients)
+	if err := pbx.SetTelephony(ctx, telephony); err != nil {
+		t.Fatal(err)
+	}
 	if err := clients.Start(ctx, protocol.Info{Name: "pbxd", Version: "test"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +79,7 @@ type apis struct {
 	users      pbxapi.Users
 	audit      pbxapi.Audit
 	config     pbxapi.Config
+	live       pbxapi.Live
 }
 
 func connect(t *testing.T, address, token string, parts ...client.Part) (apis, error) {
@@ -81,7 +92,7 @@ func connect(t *testing.T, address, token string, parts ...client.Part) (apis, e
 	}
 	t.Cleanup(func() { connection.Close() })
 	return apis{connection, pbxapi.NewAuth(connection), pbxapi.NewSystem(connection), pbxapi.NewTenants(connection),
-		pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection)}, nil
+		pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection), pbxapi.NewLive(connection)}, nil
 }
 
 // must is value, panicking (failing the test, with the stack) on err.

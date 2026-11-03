@@ -36,6 +36,8 @@ type Service struct {
 	clients  Clients
 	throttle *throttle
 	now      func() time.Time
+
+	telephony Telephony
 }
 
 // New returns the service over store; version is pbxd's.
