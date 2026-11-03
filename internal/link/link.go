@@ -1,0 +1,198 @@
+// Package link is the Go UIs' connection to pbxd (the TUI and the GUI):
+// where pbxd is, signing in, the token kept between runs, the API's stubs,
+// and pbxd's change events.
+package link
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/codemodify/comms-pbx/pbxapi"
+	client "goframework.io/app-plugin/client"
+	disk "goframework.io/vfs-source-disk"
+
+	_ "goframework.io/app-spec/protocol/transport/tls"
+	_ "goframework.io/app-spec/protocol/transport/websocket"
+)
+
+// DefaultAddress is pbxd's Unix socket on this machine: the machine's as
+// root, the user's otherwise, as pbxd chooses its folders.
+func DefaultAddress() (string, error) {
+	places, err := disk.UserPlaces("comms-pbx")
+	if os.Geteuid() == 0 {
+		places, err = disk.ServicePlaces("comms-pbx")
+	}
+	if err != nil {
+		return "", err
+	}
+	return "unix://" + filepath.ToSlash(filepath.Join(places.Runtime, pbxapi.SocketName)), nil
+}
+
+// Local says whether address is a Unix socket, where pbxd lets its
+// machine's administrator in without signing in.
+func Local(address string) bool { return strings.HasPrefix(address, "unix://") }
+
+// PBX is a connection to pbxd and its APIs.
+type PBX struct {
+	Address    string
+	Connection *client.Connection
+	Session    pbxapi.Session
+	System     pbxapi.System
+	Tenants    pbxapi.Tenants
+	Users      pbxapi.Users
+	Audit      pbxapi.Audit
+	Config     pbxapi.Config
+}
+
+// Options are how a UI connects.
+type Options struct {
+	Address, Name, Version, Token string
+	// Changed is told each change pbxd publishes, on a goroutine of the
+	// connection's.
+	Changed func(pbxapi.Change)
+	// Connected is told when the connection is made (true) and lost.
+	Connected func(bool)
+}
+
+// Connect connects to pbxd and keeps connecting again whenever the
+// connection is lost; it fails when the first connection cannot be made
+// in time or is refused (a token no longer good).
+func Connect(ctx context.Context, options Options) (*PBX, error) {
+	parts := []client.Part{}
+	if options.Changed != nil {
+		parts = append(parts, client.OnEvent(pbxapi.ChangedEvent, func(_ context.Context, change pbxapi.Change) { options.Changed(change) }))
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	connection, err := client.Connect(ctx, client.Options{
+		Address: options.Address, Name: options.Name, Version: options.Version, Token: options.Token, Reconnect: true,
+		Connected: func(ctx context.Context, _ *client.Connection) {
+			if options.Connected != nil {
+				options.Connected(true)
+				<-ctx.Done()
+				options.Connected(false)
+			}
+		},
+	}, parts...)
+	if err != nil {
+		return nil, err
+	}
+	return &PBX{options.Address, connection, pbxapi.NewSession(connection), pbxapi.NewSystem(connection), pbxapi.NewTenants(connection),
+		pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection)}, nil
+}
+
+// Close ends the connection.
+func (thisRef *PBX) Close() error { return thisRef.Connection.Close() }
+
+// SignIn signs in at address, with a connection of its own, and returns
+// the token, kept for the next run.
+func SignIn(ctx context.Context, address, name, version, login, password string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: name, Version: version})
+	if err != nil {
+		return "", err
+	}
+	defer connection.Close()
+	host, _ := os.Hostname()
+	signed, err := pbxapi.NewSession(connection).SignIn(ctx, pbxapi.SignInInput{Login: login, Password: password, Client: name + " on " + host})
+	if err != nil {
+		return "", err
+	}
+	if err := SaveToken(address, signed.Token); err != nil {
+		return signed.Token, err
+	}
+	return signed.Token, nil
+}
+
+var tokensLock sync.Mutex
+
+func tokensFile() (string, error) {
+	places, err := disk.UserPlaces("comms-pbx")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(places.State, "tokens.json"), nil
+}
+
+func readTokens() (map[string]string, string, error) {
+	path, err := tokensFile()
+	if err != nil {
+		return nil, "", err
+	}
+	tokens := map[string]string{}
+	data, err := os.ReadFile(path)
+	if err == nil {
+		json.Unmarshal(data, &tokens)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, "", err
+	}
+	return tokens, path, nil
+}
+
+// Token is the token kept for address, "" without one.
+func Token(address string) string {
+	tokensLock.Lock()
+	defer tokensLock.Unlock()
+	tokens, _, err := readTokens()
+	if err != nil {
+		return ""
+	}
+	return tokens[address]
+}
+
+// SaveToken keeps token for address ("" forgets it), in a file only its
+// user reads.
+func SaveToken(address, token string) error {
+	tokensLock.Lock()
+	defer tokensLock.Unlock()
+	tokens, path, err := readTokens()
+	if err != nil {
+		return err
+	}
+	if token == "" {
+		delete(tokens, address)
+	} else {
+		tokens[address] = token
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, _ := json.MarshalIndent(tokens, "", "\t")
+	temporary := path + ".new"
+	if err := os.WriteFile(temporary, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(temporary, path)
+}
+
+// Who says who me is, for a title: "alice@acme (admin)".
+func Who(me pbxapi.Me) string {
+	switch {
+	case me.Local:
+		return "the local administrator"
+	case me.Tenant != nil:
+		return me.User.Username + "@" + me.Tenant.Slug + " (" + me.Role + ")"
+	case me.User != nil:
+		return me.User.Username + " (" + me.Role + ")"
+	}
+	return me.Role
+}
+
+// Message is err as a person reads it: pbxd's answer without the API's
+// name.
+func Message(err error) string {
+	text := err.Error()
+	if i := strings.Index(text, "pbxapi."); i >= 0 {
+		if j := strings.Index(text[i:], ": "); j >= 0 {
+			return text[i+j+2:]
+		}
+	}
+	return text
+}

@@ -19,13 +19,19 @@ on the local [goframework.io](https://goframework.io).
   ring groups, IVRs, schedules, time conditions, announcements, voicemail,
   prompts, HTTP lookups and program nodes, checked as a whole and traced
   call by call.
-- SIP and media: built in goframework.io (design P13); the UIs next.
+- The terminal UI, `pbx-tui`: the PBX's objects (a JSON editor for every
+  kind, "used by", delete), Check, Trace, Users, Audit, Tenants for
+  providers, and each user's own page (do not disturb, forwarding,
+  voicemail PIN, password); signs in over the network and keeps its
+  token; refreshes as pbxd reports changes.
+- SIP and media: built in goframework.io (design P13); the web and
+  desktop UIs next.
 
 ## Build
 
 ```sh
 python3 ~/go/src/goframework.io/tools/app-workspace.py .   # once: go.work over the local goframework
-./build.sh                                                 # bin/pbxd, bin/pbxctl
+./build.sh                                                 # bin/pbxd, bin/pbxctl, bin/pbx-tui
 GOPROXY=off go test ./...
 ```
 
@@ -58,6 +64,9 @@ bin/pbxctl check --tenant acme
 bin/pbxctl trace --tenant acme --to +12125550100 --at 2026-12-25T10:00:00-05:00
 bin/pbxctl trace --tenant acme --extension 202 --to 9011493012345
 ```
+
+Or in a terminal: `bin/pbx-tui` (on pbxd's machine), `bin/pbx-tui --daemon
+wss://pbx.example.com:7444/clients` (elsewhere; it asks to sign in).
 
 Clients on other machines sign in first:
 

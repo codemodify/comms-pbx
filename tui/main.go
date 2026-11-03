@@ -1,0 +1,333 @@
+// Command pbx-tui is comms-pbx's terminal UI, on goframework's terminal-ui:
+// the PBX's configuration, its people and its audit for admins, the call
+// flow's check and trace, and each user's own settings (design D3).
+//
+//	pbx-tui                                            pbxd on this machine, as its administrator
+//	pbx-tui --daemon wss://pbx.example.com:7444/clients  signs in, the token kept for next time
+//
+// Ctrl+P lists every command; F2 switches tenant (providers); Ctrl+Q quits.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sync/atomic"
+
+	"github.com/codemodify/comms-pbx/internal/link"
+	"github.com/codemodify/comms-pbx/pbxapi"
+	"goframework.io/cliflags"
+	"goframework.io/terminal"
+	ui "goframework.io/terminal-ui"
+	widgets "goframework.io/terminal-ui-widgets"
+)
+
+// Version is pbx-tui's.
+const Version = "0.1.0"
+
+type flags struct {
+	Daemon string `flagName:"daemon" flagDescription:"pbxd's address: its Unix socket on this machine by default, or wss://host:7444/clients"`
+	SignIn bool   `flagName:"signin" flagDescription:"sign in again, forgetting the token kept for the address"`
+}
+
+func main() {
+	width := 0
+	if size, err := terminal.SizeOf(os.Stdout); err == nil {
+		width = size.Columns
+	}
+	if err := cliflags.Execute(command, cliflags.HelpWidth(width)); err != nil {
+		fmt.Fprintln(os.Stderr, "pbx-tui:", err)
+		os.Exit(1)
+	}
+}
+
+func command() (*cliflags.Command, error) {
+	return &cliflags.Command{
+		Name:        "pbx-tui",
+		Description: "comms-pbx in a terminal",
+		Flags:       &flags{},
+		Examples:    []string{"pbx-tui", "pbx-tui --daemon wss://pbx.example.com:7444/clients"},
+		Handler:     func(invocation *cliflags.Invocation) error { return run(invocation.Flags.(*flags)) },
+	}, nil
+}
+
+func run(given *flags) error {
+	address := given.Daemon
+	if address == "" {
+		var err error
+		if address, err = link.DefaultAddress(); err != nil {
+			return err
+		}
+	}
+	if given.SignIn {
+		link.SaveToken(address, "")
+	}
+	ctx, quit := context.WithCancel(context.Background())
+	defer quit()
+
+	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-pbx"})
+	widgets.AddCommandPalette(app)
+	t := &tui{app: app, ctx: ctx, address: address, status: widgets.NewStatusBar(), body: ui.Column()}
+	t.body.SetHeight(ui.Fill(1))
+	t.status.SetLeft("connecting to " + address)
+	t.body.Add(widgets.NewLabel("Connecting…"))
+	go t.connect(link.Token(address))
+	err := app.Run(ui.Column(t.body, t.status))
+	if t.pbx != nil {
+		t.pbx.Close()
+	}
+	return err
+}
+
+// tui is the app and what it shows.
+type tui struct {
+	app     *ui.App
+	ctx     context.Context
+	address string
+	pbx     *link.PBX
+	me      pbxapi.Me
+	status  *widgets.StatusBar
+	body    *ui.Flex
+
+	generation atomic.Int64 // of the connection being made or kept
+
+	tenant   pbxapi.Tenant // the tenant shown
+	tabs     *widgets.Tabs
+	pages    []page
+	tenantID string
+}
+
+// page is a tab's: refreshed when shown, when pbxd says something changed,
+// and when the tenant shown changes.
+type page struct {
+	title   string
+	widget  ui.Widget
+	refresh func()
+	focus   interface{ Focus() } // what has the focus when the page shows; nil for the page's first
+}
+
+// call runs work off the UI goroutine; its error shows as a toast.
+func (thisRef *tui) call(work func(ctx context.Context) error) {
+	go func() {
+		if err := work(thisRef.ctx); err != nil {
+			thisRef.app.Do(func() { widgets.Notify(thisRef.app, link.Message(err), widgets.Failure) })
+		}
+	}()
+}
+
+// connect connects with token ("" for none), then shows the PBX, or the
+// sign-in form when pbxd wants one.
+func (thisRef *tui) connect(token string) {
+	generation := thisRef.generation.Add(1) // a connection given up on says nothing more
+	pbx, err := link.Connect(thisRef.ctx, link.Options{
+		Address: thisRef.address, Name: "pbx-tui", Version: Version, Token: token,
+		Changed: func(change pbxapi.Change) { thisRef.app.Do(func() { thisRef.changed(change) }) },
+		Connected: func(connected bool) {
+			thisRef.app.Do(func() {
+				if thisRef.generation.Load() != generation {
+					return
+				}
+				if connected {
+					thisRef.status.SetRight("connected")
+				} else {
+					thisRef.status.SetRight("connection lost, connecting again…")
+				}
+			})
+		},
+	})
+	if err != nil && token != "" {
+		// the token is no longer good: sign in again
+		link.SaveToken(thisRef.address, "")
+		thisRef.connect("")
+		return
+	}
+	if err != nil {
+		thisRef.app.Do(func() {
+			thisRef.show(widgets.NewLabel("pbxd is not reachable at " + thisRef.address + ": " + err.Error()))
+		})
+		return
+	}
+	me, err := pbx.Session.Me(thisRef.ctx)
+	if errors.Is(err, pbxapi.ErrNotSignedIn) {
+		thisRef.generation.Add(1)
+		pbx.Close()
+		thisRef.app.Do(thisRef.signIn)
+		return
+	}
+	if err != nil {
+		pbx.Close()
+		thisRef.app.Do(func() { thisRef.show(widgets.NewLabel("pbxd: " + link.Message(err))) })
+		return
+	}
+	var tenants []pbxapi.Tenant
+	if me.Role == pbxapi.RoleProvider {
+		tenants, _ = pbx.Tenants.List(thisRef.ctx)
+	}
+	thisRef.app.Do(func() {
+		thisRef.pbx, thisRef.me = pbx, me
+		switch {
+		case me.Tenant != nil:
+			thisRef.tenant = *me.Tenant
+		case len(tenants) > 0:
+			thisRef.tenant = tenants[0]
+		}
+		thisRef.main()
+	})
+}
+
+func (thisRef *tui) show(widget ui.Widget) {
+	thisRef.body.Clear()
+	if node, ok := widget.(interface{ SetHeight(ui.Dimension) }); ok {
+		node.SetHeight(ui.Fill(1))
+	}
+	thisRef.body.Add(widget)
+}
+
+// signIn asks for a login and a password.
+func (thisRef *tui) signIn() {
+	thisRef.status.SetLeft("sign in to " + thisRef.address)
+	form := widgets.NewForm()
+	form.SetLabelWidth(10)
+	login := widgets.NewTextField("alice@acme, or admin")
+	form.AddField("login", "Login", login).Required()
+	form.AddField("password", "Password", widgets.NewPasswordField("")).Required()
+	form.SetButtons("Sign in", "Quit")
+	form.OnCancel(thisRef.app.Quit)
+	form.OnSubmit(func(values map[string]any) {
+		login, password := values["login"].(string), values["password"].(string)
+		thisRef.call(func(ctx context.Context) error {
+			token, err := link.SignIn(ctx, thisRef.address, "pbx-tui", Version, login, password)
+			if err != nil && token == "" {
+				return err
+			}
+			thisRef.connect(token)
+			return nil
+		})
+	})
+	box := ui.Column(widgets.NewLabel("comms-pbx at "+thisRef.address), form)
+	box.SetBorder(true, "Sign in")
+	box.SetPadding(ui.Symmetric(1, 2))
+	thisRef.show(ui.Column(box))
+	login.Focus()
+}
+
+// main shows the PBX: the tabs the caller's role has.
+func (thisRef *tui) main() {
+	role := thisRef.me.Role
+	staff := role == pbxapi.RoleProvider || role == pbxapi.RoleAdmin || role == pbxapi.RoleOperator
+	thisRef.pages = nil
+	if staff {
+		thisRef.pages = append(thisRef.pages, newObjects(thisRef), newCheck(thisRef), newTrace(thisRef), newUsers(thisRef))
+	}
+	if role == pbxapi.RoleProvider || role == pbxapi.RoleAdmin {
+		thisRef.pages = append(thisRef.pages, newAudit(thisRef))
+	}
+	if role == pbxapi.RoleProvider {
+		thisRef.pages = append(thisRef.pages, newTenants(thisRef))
+	}
+	if !thisRef.me.Local {
+		thisRef.pages = append(thisRef.pages, newMe(thisRef))
+	}
+	thisRef.tabs = widgets.NewTabs()
+	for _, p := range thisRef.pages {
+		thisRef.tabs.AddTab(p.title, p.widget)
+	}
+	thisRef.tabs.SetHeight(ui.Fill(1))
+	thisRef.tabs.OnChange(func(index int) {
+		thisRef.pages[index].refresh()
+		thisRef.focusPage(index)
+	})
+
+	thisRef.app.AddCommand(ui.Command{Name: "pbx.refresh", Title: "Refresh", Keys: []string{"f5"}, Run: thisRef.refresh})
+	if role == pbxapi.RoleProvider {
+		thisRef.app.AddCommand(ui.Command{Name: "tenant.switch", Title: "Tenant", Keys: []string{"f2"}, Run: thisRef.chooseTenant})
+	}
+	if !thisRef.me.Local {
+		thisRef.app.AddCommand(ui.Command{Name: "session.signout", Title: "Sign out", Keys: []string{"ctrl+o"}, Run: thisRef.signOut})
+	}
+	hints := widgets.NewKeyHints()
+	thisRef.show(ui.Column(thisRef.tabs, hints))
+	thisRef.showWho()
+	thisRef.refresh()
+	thisRef.focusPage(0)
+}
+
+// focusPage gives the focus to page index's widget for it.
+func (thisRef *tui) focusPage(index int) {
+	if focus := thisRef.pages[index].focus; focus != nil {
+		focus.Focus()
+	} else if node, ok := thisRef.pages[index].widget.(interface{ Focus() }); ok {
+		node.Focus()
+	}
+}
+
+func (thisRef *tui) showWho() {
+	text := link.Who(thisRef.me)
+	if thisRef.tenant.ID != "" {
+		text += " · tenant " + thisRef.tenant.Slug + " (" + thisRef.tenant.Name + ")"
+	} else if thisRef.me.Role == pbxapi.RoleProvider {
+		text += " · no tenant yet: add one in Tenants"
+	}
+	thisRef.status.SetLeft(text)
+}
+
+func (thisRef *tui) refresh() {
+	if thisRef.tabs != nil && len(thisRef.pages) > 0 {
+		thisRef.pages[thisRef.tabs.Selected()].refresh()
+	}
+}
+
+// changed refreshes the page shown when pbxd says something changed.
+func (thisRef *tui) changed(change pbxapi.Change) {
+	if change.Kind == "tenant" && thisRef.me.Role == pbxapi.RoleProvider && thisRef.tenant.ID == "" && change.Op == "created" {
+		thisRef.tenant.ID = change.ID
+		thisRef.call(func(ctx context.Context) error {
+			tenants, err := thisRef.pbx.Tenants.List(ctx)
+			thisRef.app.Do(func() {
+				for _, tenant := range tenants {
+					if tenant.ID == change.ID {
+						thisRef.tenant = tenant
+					}
+				}
+				thisRef.showWho()
+			})
+			return err
+		})
+	}
+	thisRef.refresh()
+}
+
+func (thisRef *tui) chooseTenant() {
+	thisRef.call(func(ctx context.Context) error {
+		tenants, err := thisRef.pbx.Tenants.List(ctx)
+		if err != nil {
+			return err
+		}
+		thisRef.app.Do(func() {
+			if len(tenants) == 0 {
+				widgets.Notify(thisRef.app, "No tenants yet: add one in Tenants", widgets.Info)
+				return
+			}
+			items := make([]widgets.MenuItem, len(tenants))
+			for i, tenant := range tenants {
+				items[i] = widgets.MenuItem{Title: widgets.EscapeMnemonic(tenant.Slug + "  " + tenant.Name), Run: func() {
+					thisRef.tenant = tenant
+					thisRef.showWho()
+					thisRef.refresh()
+				}}
+			}
+			widgets.ShowMenu(thisRef.app, items, ui.Centered())
+		})
+		return nil
+	})
+}
+
+func (thisRef *tui) signOut() {
+	thisRef.call(func(ctx context.Context) error {
+		err := thisRef.pbx.Session.SignOut(ctx)
+		link.SaveToken(thisRef.address, "")
+		thisRef.app.Do(thisRef.app.Quit)
+		return err
+	})
+}
