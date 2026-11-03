@@ -198,6 +198,7 @@ func (thisRef *Service) changed(ctx context.Context, change pbxapi.Change) {
 			continue
 		}
 		if p.sees(change.TenantID) || (change.Kind == "user" && change.ID == p.user.ID) ||
+			(change.Kind == "object" && p.role == pbxapi.RoleUser && change.TenantID == p.tenantID) ||
 			(change.Kind == "tenant" && change.ID == p.tenantID) {
 			client.Publish(pbxapi.ChangedEvent, change)
 		}

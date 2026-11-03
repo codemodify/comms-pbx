@@ -11,10 +11,15 @@ on the local [goframework.io](https://goframework.io).
 
 ## Status
 
-Milestone 1 of the build plan (design D12): pbxd with its store (tenants,
-users, sessions, the audit log), sign-in and roles, `pbxapi` over
-goframework's application protocol, and `pbxctl`. SIP, media and the UIs
-come next.
+- Milestone 1 (design D12): pbxd with its store (tenants, users,
+  sessions, the audit log), sign-in and roles, `pbxapi` over goframework's
+  application protocol, `pbxctl`.
+- The PBX's configuration (milestone 5's first half, ahead of SIP: design
+  P13): extensions, devices, trunks, DIDs, routes, classes of service,
+  ring groups, IVRs, schedules, time conditions, announcements, voicemail,
+  prompts, HTTP lookups and program nodes, checked as a whole and traced
+  call by call.
+- SIP and media: built in goframework.io (design P13); the UIs next.
 
 ## Build
 
@@ -44,7 +49,17 @@ install's provider. For UIs on other machines, add a listener to
 }
 ```
 
-Clients there sign in first:
+Load a whole office at once (objects may point at each other), check it,
+and see what calls would do:
+
+```sh
+bin/pbxctl objects put --tenant acme < examples/office.json
+bin/pbxctl check --tenant acme
+bin/pbxctl trace --tenant acme --to +12125550100 --at 2026-12-25T10:00:00-05:00
+bin/pbxctl trace --tenant acme --extension 202 --to 9011493012345
+```
+
+Clients on other machines sign in first:
 
 ```sh
 export PBX_TOKEN=$(bin/pbxctl --daemon wss://pbx.example.com:7444/clients signin --login alice@acme)

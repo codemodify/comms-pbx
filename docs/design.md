@@ -213,3 +213,34 @@ None.
 Research §9 Q8–Q14 (provisioning, regions, prompts, AI, comms-chat-team
 integration, fax/video, HA) and D8's advanced contact-centre features are
 pinned in [../todo](../todo), each with the proposal made in the review.
+
+## Proposed (awaiting review)
+
+### P13. SIP and media built in goframework.io, not here (written 2026-11-03, night)
+
+D2 had comms-pbx write the SIP and media stack "in a shape that can move
+into goframework.io once the framework takes it". The framework took it
+the same night: goframework.io's todo.md (2026-11-03 ~02:50 and ~03:10)
+accepts gaps #1–#10 as in-house modules (`networking-sip`, `-sdp`,
+`-rtp` with SRTP, `-stun`, `-turn`, `-ice`, `-dtls`, `-webrtc`,
+`-smtp`; `codecs-audio-*`; `audio-dsp`; `system-audio-*`; `data-sql`;
+`auth-*`; schedules in `xtend-time`), with a telephony and audio design
+note first and the building in waves after it. Writing the same stack
+here in parallel would duplicate that work and fork its API.
+
+Proposed: comms-pbx builds on those modules as they land and does not
+write its own; until then it builds everything above SIP, which needs
+none of it. The build plan's order changes accordingly (D12):
+- done ahead of milestones 2–4: the configuration half of milestone 5:
+  the object model (`pbxapi.Config`: extensions, devices, trunks, DIDs,
+  inbound and outbound routes, classes of service, ring groups, IVRs,
+  schedules, time conditions, announcements, voicemail boxes, prompts,
+  HTTP lookups, program nodes), its rules (`internal/model`), the
+  whole-graph check and the call tracer;
+- next: the TUI (milestone 6) on what exists, then the WUI's and the
+  GUI's admin and user views;
+- milestones 2–4 (SIP core, media core, first calls) start when
+  goframework.io's modules do, comms-pbx being their first user, its
+  needs written down for the telephony design note (goframework-gaps.md
+  #1–#7).
+

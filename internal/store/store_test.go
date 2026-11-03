@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/codemodify/comms-pbx/internal/model"
 	"github.com/codemodify/comms-pbx/pbxapi"
 )
 
@@ -171,5 +173,78 @@ func TestDatabaseIsItsOwnersOnly(t *testing.T) {
 		if mode := info.Mode().Perm(); mode != 0o600 {
 			t.Errorf("%s: mode %v, want 0600", filepath.Base(name), mode)
 		}
+	}
+}
+
+func TestObjects(t *testing.T) {
+	ctx := context.Background()
+	store := open(t)
+	acme, _ := store.CreateTenant(ctx, pbxapi.Tenant{Slug: "acme", Name: "Acme"})
+	globex, _ := store.CreateTenant(ctx, pbxapi.Tenant{Slug: "globex", Name: "Globex"})
+	put := func(o pbxapi.Object) (pbxapi.Object, error) {
+		if err := model.Normalize(&o); err != nil {
+			return o, err
+		}
+		return store.PutObject(ctx, o, model.Claims(o), model.Refs(o))
+	}
+	vm, err := put(pbxapi.Object{TenantID: acme.ID, Kind: pbxapi.KindVoicemail, Name: "Alice", Voicemail: &pbxapi.Voicemail{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice, err := put(pbxapi.Object{TenantID: acme.ID, Kind: pbxapi.KindExtension, Name: "Alice", Number: "201", Extension: &pbxapi.Extension{VoicemailID: vm.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the number is acme's to give once; globex has its own 201
+	_, err = put(pbxapi.Object{TenantID: acme.ID, Kind: pbxapi.KindExtension, Name: "Other", Number: "201", Extension: &pbxapi.Extension{}})
+	if !errors.Is(err, pbxapi.ErrExists) || !strings.Contains(err.Error(), `number 201 is extension 'Alice'`) {
+		t.Fatalf("a second acme 201: %v", err)
+	}
+	if _, err := put(pbxapi.Object{TenantID: globex.ID, Kind: pbxapi.KindExtension, Name: "Gina", Number: "201", Extension: &pbxapi.Extension{}}); err != nil {
+		t.Fatalf("globex's 201: %v", err)
+	}
+	// references stay in the tenant and the kind
+	_, err = put(pbxapi.Object{TenantID: globex.ID, Kind: pbxapi.KindExtension, Name: "Thief", Number: "202", Extension: &pbxapi.Extension{VoicemailID: vm.ID}})
+	if !errors.Is(err, pbxapi.ErrInvalid) || !strings.Contains(err.Error(), "is not there") {
+		t.Fatalf("another tenant's voicemail: %v", err)
+	}
+	_, err = put(pbxapi.Object{TenantID: acme.ID, Kind: pbxapi.KindExtension, Name: "Odd", Number: "203", Extension: &pbxapi.Extension{VoicemailID: alice.ID}})
+	if !errors.Is(err, pbxapi.ErrInvalid) || !strings.Contains(err.Error(), "is an extension, not a voicemail") {
+		t.Fatalf("an extension as voicemail: %v", err)
+	}
+	// in use, it stays; renumbered, its number frees
+	if err := store.DeleteObject(ctx, vm.ID); !errors.Is(err, pbxapi.ErrInUse) {
+		t.Fatalf("deleting a voicemail in use: %v", err)
+	}
+	if users, _ := store.UsedBy(ctx, vm.ID); len(users) != 1 || users[0].ID != alice.ID {
+		t.Fatalf("UsedBy %+v", users)
+	}
+	alice.Number, alice.Extension.VoicemailID = "211", ""
+	alice, err = put(alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := put(pbxapi.Object{TenantID: acme.ID, Kind: pbxapi.KindExtension, Name: "New", Number: "201", Extension: &pbxapi.Extension{}}); err != nil {
+		t.Fatalf("201 after alice left it: %v", err)
+	}
+	if err := store.DeleteObject(ctx, vm.ID); err != nil {
+		t.Fatalf("deleting a voicemail no longer used: %v", err)
+	}
+	got, err := store.Object(ctx, alice.ID)
+	if err != nil || got.Number != "211" || got.Extension == nil || got.Extension.RingSeconds != 25 || got.Created.IsZero() || !got.Updated.After(got.Created.Add(-time.Second)) {
+		t.Fatalf("alice read back: %+v %v", got, err)
+	}
+	// a kind stays
+	alice.Kind, alice.Extension, alice.Voicemail = pbxapi.KindVoicemail, nil, &pbxapi.Voicemail{}
+	alice.Number = ""
+	if _, err := put(alice); !errors.Is(err, pbxapi.ErrInvalid) {
+		t.Fatalf("an extension turned voicemail: %v", err)
+	}
+	// a tenant's deletion takes its objects, references among them included
+	if err := store.DeleteTenant(ctx, acme.ID); err != nil {
+		t.Fatal(err)
+	}
+	if objects, _ := store.Objects(ctx, acme.ID, ""); len(objects) != 0 {
+		t.Fatalf("acme's objects outlived it: %+v", objects)
 	}
 }

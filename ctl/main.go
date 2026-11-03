@@ -81,6 +81,33 @@ type userSetFlags struct {
 	Disabled *bool   `flagName:"disabled" flagDescription:"true stops them signing in"`
 }
 
+type objectsListFlags struct {
+	Tenant string `flagName:"tenant" flagDescription:"the tenant's slug; yours by default"`
+	Kind   string `flagName:"kind" flagDescription:"extension, device, trunk, did, inbound, outbound, ringgroup, ivr, ..."`
+}
+
+type idFlags struct {
+	ID string `flagName:"id" flagRequired:"true" flagDescription:"the object's ID"`
+}
+
+type objectPutFlags struct {
+	Tenant string `flagName:"tenant" flagDescription:"the tenant's slug, for objects without tenantId; yours by default"`
+}
+
+type checkFlags struct {
+	Tenant string `flagName:"tenant" flagDescription:"the tenant's slug; yours by default"`
+}
+
+type traceFlags struct {
+	Tenant    string `flagName:"tenant" flagDescription:"the tenant's slug; yours by default"`
+	To        string `flagName:"to" flagRequired:"true" flagDescription:"the number called: a DID (+15550100), or what an extension dials"`
+	From      string `flagName:"from" flagDescription:"the caller's number, for an inbound call"`
+	Extension string `flagName:"extension" flagDescription:"the calling extension's number, for an internal or outbound call"`
+	At        string `flagName:"at" flagDescription:"when, RFC 3339 (2026-12-24T10:00:00-05:00); now by default"`
+	Digits    string `flagName:"digits" flagDescription:"what the caller presses at IVRs, in order, comma-separated: 1,201"`
+	Answer    bool   `flagName:"answer" flagDescription:"rung phones answer; nobody does otherwise"`
+}
+
 type auditFlags struct {
 	Tenant string `flagName:"tenant" flagDescription:"the tenant's slug; everything a provider may see without one"`
 	Limit  int    `flagName:"limit" flagDefault:"50" flagDescription:"how many entries, newest first"`
@@ -107,6 +134,7 @@ func command() (*cliflags.Command, error) {
 	root := &cliflags.Command{Name: "pbxctl", Description: "drive pbxd from a shell", Flags: &globals{}}
 	tenants := &cliflags.Command{Name: "tenants", Description: "the companies the install serves"}
 	users := &cliflags.Command{Name: "users", Description: "the people who sign in"}
+	objects := &cliflags.Command{Name: "objects", Description: "the PBX: extensions, devices, trunks, routes, IVRs, ..."}
 	steps := []error{
 		root.AddCommand(
 			&cliflags.Command{Name: "info", Description: "pbxd's version and counts", Handler: run(info)},
@@ -115,7 +143,15 @@ func command() (*cliflags.Command, error) {
 			&cliflags.Command{Name: "signout", Description: "end the session of --token", Handler: run(signOut)},
 			&cliflags.Command{Name: "passwd", Description: "change your own password", Handler: run(changePassword)},
 			&cliflags.Command{Name: "audit", Description: "the log of changes", Flags: &auditFlags{}, Handler: run(audit)},
-			tenants, users),
+			&cliflags.Command{Name: "check", Description: "what is wrong or odd in a tenant's call flow", Flags: &checkFlags{}, Handler: run(check)},
+			&cliflags.Command{Name: "trace", Description: "what a call would do, step by step", Flags: &traceFlags{}, Handler: run(trace)},
+			tenants, users, objects),
+		objects.AddCommand(
+			&cliflags.Command{Name: "list", Description: "a tenant's objects", Flags: &objectsListFlags{}, Handler: run(objectsList)},
+			&cliflags.Command{Name: "get", Description: "an object, as JSON", Flags: &idFlags{}, Handler: run(objectsGet)},
+			&cliflags.Command{Name: "put", Description: "create or replace objects: JSON from standard input, one object or an array", Flags: &objectPutFlags{}, Handler: run(objectsPut)},
+			&cliflags.Command{Name: "delete", Description: "delete an object nothing points at", Flags: &idFlags{}, Handler: run(objectsDelete)},
+			&cliflags.Command{Name: "usedby", Description: "the objects pointing at one", Flags: &idFlags{}, Handler: run(objectsUsedBy)}),
 		tenants.AddCommand(
 			&cliflags.Command{Name: "list", Description: "every tenant you may see", Handler: run(tenantsList)},
 			&cliflags.Command{Name: "add", Description: "add a tenant", Flags: &tenantAddFlags{}, Handler: run(tenantsAdd)},
@@ -140,6 +176,7 @@ type ctl struct {
 	tenants pbxapi.Tenants
 	users   pbxapi.Users
 	audit   pbxapi.Audit
+	config  pbxapi.Config
 }
 
 func run(handler func(*ctl, *cliflags.Invocation) error) func(*cliflags.Invocation) error {
@@ -160,7 +197,7 @@ func run(handler func(*ctl, *cliflags.Invocation) error) func(*cliflags.Invocati
 		}
 		defer connection.Close()
 		return handler(&ctl{ctx, globals, pbxapi.NewSession(connection), pbxapi.NewSystem(connection),
-			pbxapi.NewTenants(connection), pbxapi.NewUsers(connection), pbxapi.NewAudit(connection)}, invocation)
+			pbxapi.NewTenants(connection), pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection)}, invocation)
 	}
 }
 
@@ -465,4 +502,151 @@ func usersDelete(thisRef *ctl, invocation *cliflags.Invocation) error {
 		return err
 	}
 	return thisRef.users.Delete(thisRef.ctx, user.ID)
+}
+
+func objectsList(thisRef *ctl, invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*objectsListFlags)
+	tenant, err := thisRef.tenant(flags.Tenant)
+	if err != nil {
+		return err
+	}
+	objects, err := thisRef.config.List(thisRef.ctx, pbxapi.ObjectQuery{TenantID: tenant.ID, Kind: flags.Kind})
+	if err != nil {
+		return err
+	}
+	return thisRef.show(objects, func(w *tabwriter.Writer) {
+		for _, o := range objects {
+			state := ""
+			if o.Disabled {
+				state = "disabled"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", o.ID, o.Kind, o.Number, o.Name, state)
+		}
+	})
+}
+
+func objectsGet(thisRef *ctl, invocation *cliflags.Invocation) error {
+	o, err := thisRef.config.Get(thisRef.ctx, invocation.Flags.(*idFlags).ID)
+	if err != nil {
+		return err
+	}
+	thisRef.globals.JSON = true
+	return thisRef.show(o, nil)
+}
+
+func objectsPut(thisRef *ctl, invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*objectPutFlags)
+	tenant, err := thisRef.tenant(flags.Tenant)
+	if err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(os.Stdin)
+	decoder.DisallowUnknownFields()
+	var raw json.RawMessage
+	if err := decoder.Decode(&raw); err != nil {
+		return fmt.Errorf("reading objects from standard input: %w", err)
+	}
+	var objects []pbxapi.Object
+	if strings.HasPrefix(strings.TrimSpace(string(raw)), "[") {
+		err = json.Unmarshal(raw, &objects)
+	} else {
+		var o pbxapi.Object
+		err = json.Unmarshal(raw, &o)
+		objects = []pbxapi.Object{o}
+	}
+	if err != nil {
+		return fmt.Errorf("reading objects from standard input: %w", err)
+	}
+	for i := range objects {
+		if objects[i].TenantID == "" {
+			objects[i].TenantID = tenant.ID
+		}
+	}
+	// all at once: objects may point at each other, and a failure leaves
+	// nothing half made
+	put, err := thisRef.config.PutMany(thisRef.ctx, objects)
+	if err != nil {
+		return err
+	}
+	return thisRef.show(put, func(w *tabwriter.Writer) {
+		for _, o := range put {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", o.ID, o.Kind, o.Number, o.Name)
+		}
+	})
+}
+
+func objectsDelete(thisRef *ctl, invocation *cliflags.Invocation) error {
+	return thisRef.config.Delete(thisRef.ctx, invocation.Flags.(*idFlags).ID)
+}
+
+func objectsUsedBy(thisRef *ctl, invocation *cliflags.Invocation) error {
+	objects, err := thisRef.config.UsedBy(thisRef.ctx, invocation.Flags.(*idFlags).ID)
+	if err != nil {
+		return err
+	}
+	return thisRef.show(objects, func(w *tabwriter.Writer) {
+		for _, o := range objects {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", o.ID, o.Kind, o.Name)
+		}
+	})
+}
+
+func check(thisRef *ctl, invocation *cliflags.Invocation) error {
+	tenant, err := thisRef.tenant(invocation.Flags.(*checkFlags).Tenant)
+	if err != nil {
+		return err
+	}
+	problems, err := thisRef.config.Check(thisRef.ctx, tenant.ID)
+	if err != nil {
+		return err
+	}
+	return thisRef.show(problems, func(w *tabwriter.Writer) {
+		if len(problems) == 0 {
+			fmt.Fprintln(w, "no problems")
+		}
+		for _, problem := range problems {
+			fmt.Fprintf(w, "%s\t%s\n", problem.Severity, problem.Message)
+		}
+	})
+}
+
+func trace(thisRef *ctl, invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*traceFlags)
+	tenant, err := thisRef.tenant(flags.Tenant)
+	if err != nil {
+		return err
+	}
+	in := pbxapi.TraceInput{TenantID: tenant.ID, To: flags.To, From: flags.From, Answer: flags.Answer}
+	if flags.At != "" {
+		if in.At, err = time.Parse(time.RFC3339, flags.At); err != nil {
+			return fmt.Errorf("--at: %w", err)
+		}
+	}
+	if flags.Digits != "" {
+		in.Digits = strings.Split(flags.Digits, ",")
+	}
+	if flags.Extension != "" {
+		extensions, err := thisRef.config.List(thisRef.ctx, pbxapi.ObjectQuery{TenantID: tenant.ID, Kind: pbxapi.KindExtension})
+		if err != nil {
+			return err
+		}
+		for _, o := range extensions {
+			if o.Number == flags.Extension {
+				in.ExtensionID = o.ID
+			}
+		}
+		if in.ExtensionID == "" {
+			return fmt.Errorf("extension %s: %w", flags.Extension, pbxapi.ErrNotFound)
+		}
+	}
+	result, err := thisRef.config.Trace(thisRef.ctx, in)
+	if err != nil {
+		return err
+	}
+	return thisRef.show(result, func(w *tabwriter.Writer) {
+		for i, step := range result.Steps {
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", i+1, step.Kind, step.Name, step.Detail)
+		}
+		fmt.Fprintf(w, "\t\t\t→ %s\n", result.End)
+	})
 }

@@ -119,6 +119,7 @@ func main() {
 				app.Implement[pbxapi.Tenants](pbx.Tenants(), pbxapi.Version),
 				app.Implement[pbxapi.Users](pbx.Users(), pbxapi.Version),
 				app.Implement[pbxapi.Audit](pbx.Audit(), pbxapi.Version),
+				app.Implement[pbxapi.Config](pbx.Config(), pbxapi.Version),
 			)
 			pbx.SetClients(clients)
 			if err := clients.Start(ctx, app.Info{Name: a.Name, Version: a.Version}, a.LogPipe()); err != nil {
