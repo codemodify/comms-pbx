@@ -42,7 +42,9 @@ func pbxd(t *testing.T) string {
 		protocol.Implement[pbxapi.Tenants](pbx.Tenants(), pbxapi.Version),
 		protocol.Implement[pbxapi.Users](pbx.Users(), pbxapi.Version),
 		protocol.Implement[pbxapi.Audit](pbx.Audit(), pbxapi.Version),
-		protocol.Implement[pbxapi.Config](pbx.Config(), pbxapi.Version))
+		protocol.Implement[pbxapi.Config](pbx.Config(), pbxapi.Version),
+		protocol.Implement[pbxapi.Live](pbx.Live(), pbxapi.Version),
+		protocol.Implement[pbxapi.Calls](pbx.Calls(), pbxapi.Version))
 	pbx.SetClients(clients)
 	if err := clients.Start(ctx, protocol.Info{Name: "pbxd", Version: "test"}, nil); err != nil {
 		t.Fatal(err)
@@ -113,7 +115,7 @@ func TestLocalAdministratorTracesAndEdits(t *testing.T) {
 	for _, p := range g.pages {
 		titles = append(titles, p.title)
 	}
-	if strings.Join(titles, ",") != "PBX,Check,Trace,Users,Audit,Tenants" {
+	if strings.Join(titles, ",") != "PBX,Check,Trace,Users,Calls,Phones,Audit,Tenants" {
 		t.Fatalf("pages %v", titles)
 	}
 	objects := g.pages[0].impl.(*objectsPage)

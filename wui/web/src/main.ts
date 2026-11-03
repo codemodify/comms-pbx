@@ -46,6 +46,8 @@ let tenants: api.Tenants;
 let users: api.Users;
 let audit: api.Audit;
 let config: api.Config;
+let live: api.Live;
+let calls: api.Calls;
 let me: api.Me;
 let tenant: api.Tenant | undefined; // the tenant shown
 
@@ -86,6 +88,8 @@ async function open(token: string): Promise<void> {
 	users = api.newUsers(connection);
 	audit = api.newAudit(connection);
 	config = api.newConfig(connection);
+	live = api.newLive(connection);
+	calls = api.newCalls(connection);
 	try {
 		me = await auth.Me();
 	} catch (error) {
@@ -179,6 +183,7 @@ function start(): void {
 	const staff = ["provider", "admin", "operator"].includes(me.role);
 	pages = [];
 	if (staff) pages.push(objectsPage(), checkPage(), tracePage(), usersPage());
+	if (staff || tenant) pages.push(callsPage(), phonesPage());
 	if (me.role === "provider" || me.role === "admin") pages.push(auditPage());
 	if (me.role === "provider") pages.push(tenantsPage());
 	if (!me.local) pages.push(mePage());
@@ -534,6 +539,44 @@ function tenantsPage(): Page {
 			const list = (await tenants.List()) ?? [];
 			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, "Tenants"), h("button", { type: "button", class: "primary", click: create }, "New")),
 				table(["Slug", "Name", "Created", ""], list, (t) => [t.slug, t.name, new Date(t.created).toLocaleDateString(), t.disabled ? "disabled" : ""], edit));
+		},
+	};
+}
+
+// --- Calls and Phones ------------------------------------------------------------------
+
+function callsPage(): Page {
+	const element = h("div");
+	const talked = (c: api.CallRecord) => c.answered && c.ended ? Math.round((Date.parse(c.ended) - Date.parse(c.answered)) / 1000) + " s" : "";
+	const open = async (c: api.CallRecord) => {
+		const call = await calls.Get(c.id);
+		dialog(call.from + " → " + call.to, table(["At", "Where", "", "What happens"], call.events ?? [],
+			(e) => [new Date(e.at).toLocaleTimeString(), e.kind, e.name ?? "", e.detail]), [{ label: "Close" }]);
+	};
+	return {
+		title: "Calls", element, refresh: async () => {
+			if (!tenant) return;
+			const list = (await calls.List({ tenantId: tenant.id, limit: 500 })) ?? [];
+			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, "Calls")),
+				list.length === 0 ? h("p", { class: "muted" }, "No calls yet.") :
+					table(["When", "", "From → To", "Ended", "Talked", ""], list,
+						(c) => [new Date(c.started).toLocaleString(), c.direction, c.from + " → " + c.to, c.end, talked(c), c.detail ?? ""],
+						(c) => { open(c).catch((error) => toast(message(error), "failure")); }));
+		},
+	};
+}
+
+function phonesPage(): Page {
+	const element = h("div");
+	return {
+		title: "Phones", element, refresh: async () => {
+			if (!tenant) return;
+			const [list, devices] = await Promise.all([live.Registrations(tenant.id), config.List({ tenantId: tenant.id, kind: "device" })]);
+			const names = new Map((devices ?? []).map((d) => [d.id ?? "", d.name]));
+			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, "Phones")),
+				(list ?? []).length === 0 ? h("p", { class: "muted" }, "No phone is registered.") :
+					table(["Device", "From", "", "Phone", "Until"], list ?? [],
+						(r) => [names.get(r.deviceId) ?? r.deviceId, r.source, r.transport, r.userAgent ?? "", new Date(r.expires).toLocaleTimeString()]));
 		},
 	};
 }
