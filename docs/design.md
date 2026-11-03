@@ -1,0 +1,215 @@
+# comms-pbx design
+
+An IP PBX built in Go on the local goframework.io, to replace Asterisk and
+FreePBX (and similar: FreeSWITCH + FusionPBX, 3CX, Yeastar). Background
+and evidence: [research/pbx.md](research/pbx.md).
+
+This file records what the design review decided, in the order it was
+decided. Open items are at the end.
+
+## Decided
+
+### D1. Replace Asterisk and FreePBX
+
+comms-pbx is both halves: the engine Asterisk is (SIP, media, call
+control, programmability) and the product FreePBX is (the admin's object
+model, phone provisioning, user portal, backups, operations). Someone
+running either today must be able to move to comms-pbx and lose nothing
+they rely on. The feature catalogue in research §4 is the scope; its
+priorities set the order.
+
+### D2. Own SIP and media stack; gaps logged
+
+The SIP stack, SDP, RTP/RTCP/SRTP, STUN/ICE/TURN, DTLS/WebRTC, the audio
+codecs and the audio processing are written in this project, not taken
+from sipgo/diago/pion. Everything a framework could hold for any
+application is logged in [../goframework-gaps.md](../goframework-gaps.md)
+(#1–#7 today) and written here in a shape that can move into goframework.io
+(`networking-sip`, `networking-rtp`, `codecs-audio-*`, ...) once the
+framework takes it.
+
+### D3. Three UIs, each for admins, operators and users
+
+TUI, GUI and WUI each serve every role: admins (configure the system),
+operators (receptionists, supervisors: live calls, queues, transfers) and
+users (their calls, voicemail, forwarding, call history). What a person
+sees depends on their role, not on which UI they open.
+
+### D4. Call flow: a graph of typed nodes, two ways out, no scripting
+
+- An admin builds call flow from typed nodes (inbound route, time
+  condition, IVR, ring group, queue, voicemail, announcement, ...), each
+  a form, each outcome pointing at another node (FreePBX's
+  "destinations"). The UIs show and edit it as a graph.
+- **HTTP lookup node**: calls a URL with the call's details and branches
+  on the answer (CRM lookups, VIP routing, blocklists kept elsewhere).
+- **Program node**: hands the call to an external program, which drives
+  it through the call-control API (answer, play, record, collect digits,
+  bridge, transfer, hang up) and returns it to the graph or ends it.
+  Programs connect as goframework.io plugins or as API clients. This
+  replaces Asterisk's AGI and ARI. It is the same API the UIs use for
+  live call control, so it is built once.
+- **No embedded scripting language** (no Lua/JS in the daemon).
+
+### D5. A softphone in every UI
+
+Users place and receive calls from the WUI, the GUI and the TUI:
+- WUI: WebRTC in the browser (SIP over WSS, DTLS-SRTP, ICE, Opus):
+  gaps #1–#5.
+- GUI and TUI: the UI process is a SIP endpoint with the machine's
+  microphone and speaker: gap #7 (audio device I/O), plus #1, #2, #5, #6.
+  The TUI softphone matters for operators on a terminal and for testing.
+- Desk phones and third-party softphones keep working alongside: a user's
+  devices all ring.
+
+### D6. Multi-tenant from day one
+
+Every object (extensions, numbers, trunks, routes, nodes, prompts,
+recordings, CDRs, users) belongs to a tenant. A single-company install is
+one tenant and does not see the concept. A provider runs many tenants on
+one install, with a provider-level admin above tenant admins (FusionPBX's
+domains, Wazo's tenants). Tenants are kept apart in SIP (per-tenant
+domains or prefixes), in storage and in the API.
+
+### D7. Licence: The Free License
+
+The same as comms-mail, comms-chat-team and commander
+([../license](../license)). Code from copyleft projects (Asterisk and
+FreePBX are GPL) is not reused, only their ideas; MIT/Apache/MPL code can
+be used under its terms. Asterisk's core sound prompts (CC-BY-SA) are a
+separate question, pinned in [../todo](../todo).
+
+### D8. Contact centre: queues, agents, supervisors, reports
+
+In the product:
+1. **Queues**: strategies (ring-all, longest-idle, round-robin with
+   memory, fewest-calls, random, linear), weights, music, position and
+   estimated-wait announcements, periodic messages, max wait and exit
+   keys to another destination, join/leave-when-empty rules, overflow,
+   priority callers.
+2. **Agents**: static and dynamic members, log in/out, pause with reason
+   codes, wrap-up time.
+3. **Supervisors**: listen, whisper, barge; a live wallboard (the TUI on
+   a wall screen is one).
+4. **Reports**: answered/abandoned, average wait and handle time, service
+   level, per queue and per agent.
+
+Skills-based routing, queue callback and an outbound dialer are pinned in
+[../todo](../todo).
+
+### D9. One daemon; UIs are API clients and SIP phones
+
+```
+             TUI / GUI / WUI (admin · operator · user views, by role)
+               │ management, live state, call control      │ the UI's softphone
+               │ goframework app protocol                  │ SIP (UDP/TCP/TLS) + RTP: TUI, GUI
+               │ Unix socket locally, wss:// + token       │ SIP over WSS + WebRTC: WUI
+               ▼                                           ▼
+ ┌──────────────────────────────── pbxd ────────────────────────────────┐
+ │ pbxapi: management, call control, events (UIs, program nodes, plugins)│
+ │ store: tenants, users, extensions, devices, trunks, routes, nodes,    │
+ │        prompts, voicemail index, CDR/CEL, audit log; changes live     │
+ │ call engine: legs, bridges, the node graph, queues, parking, features │
+ │ SIP: transports, registrar, trunks, dialogs, B2BUA, NAT, bans, limits │
+ │ media: RTP/SRTP, ICE/DTLS, codecs, jitter, DTMF, mix, play, record    │
+ │ services: voicemail (+ e-mail), provisioning, backups, metrics, WUI   │
+ └──────────────────────────────────┬───────────────────────────────────┘
+                                    │ SIP + RTP
+                 desk phones, third-party softphones, SIP trunks
+```
+
+- **One process**: signalling, media, call engine, store and API in one
+  binary, installed as an OS service (`app-as-service`). The SIP layer and
+  the media layer talk through an internal interface, so they can split
+  into separate processes later.
+- **The UIs never touch SIP for management.** They use `pbxapi` through
+  goframework's app protocol (Go stubs for the TUI and GUI, TypeScript
+  stubs for the WUI). pbxd serves the WUI's page.
+- **A UI's softphone is a SIP device of the signed-in user.** It gets its
+  SIP credentials through `pbxapi` and registers like a desk phone, so
+  the call engine treats all of a user's devices the same way.
+- **Program nodes and plugins use `pbxapi`** too (D4).
+
+### D10. Code layout: framework-shaped packages kept apart
+
+Everything D2 has us write that goframework.io could hold lives in its own
+package under `pkg/`, named the way it would be in the framework.
+Packages in `pkg/` import only the standard library, goframework.io and
+each other, never `internal/` or `pbxapi`. That way each moves over with
+an import-path change:
+
+| Package (`pkg/...`) | Holds | Gap |
+| --- | --- | --- |
+| `sip` | parser, builder, transactions, dialogs, transports, digest, DNS SRV | #1 |
+| `sdp` | offer/answer | #1 |
+| `rtp` | RTP/RTCP sessions, RFC 4733, SRTP (SDES) | #2 |
+| `stun`, `ice` | STUN client/server, ICE-lite then full ICE, TURN client | #3 |
+| `dtls` | DTLS 1.2 with use_srtp | #4 |
+| `codecs/g711`, `/g722`, `/opus` | frame codecs | #5 |
+| `audio` | PCM frames, resample, mix, jitter buffer, tones, Goertzel, WAV | #6 |
+| `audiodev` | microphone/speaker per OS | #7 |
+| `smtp`, `schedule` | e-mail submission; RRULE schedules and ICS holidays | #10 |
+
+The PBX itself, one Go module (office-calculator's layout) built with a
+`go.work` over the local goframework.io:
+- `pbxapi/`: the API as Go interfaces, with generated Go and TypeScript
+  stubs;
+- `daemon/` → `pbxd`; `ctl/` → `pbxctl` (the API from a shell: bootstrap,
+  scripts, tests); `tui/` → `pbx-tui`; `gui/` → `pbx-gui`; and the WUI's
+  page in `wui/web/`, built into pbxd, which serves it (D9);
+- `internal/...`: store, auth, engine, nodes, registrar, trunks, media
+  server, voicemail, cdr, provisioning.
+
+**Exception to D2:** the database. Writing our own SQLite is out of
+scope. Until goframework.io has gap #8, the store uses
+`modernc.org/sqlite` (pure Go) behind our own small interface.
+
+### D11. Codec order
+
+Writing Opus from scratch is the largest single piece of D2 (SILK + CELT,
+encoder and decoder). Browsers' WebRTC also negotiates G.711, so the
+order is **G.711 → G.722 → Opus**. The WUI phone ships on G.711 first and
+gains Opus when it is ready.
+
+### D12. Build plan
+
+Each milestone builds, passes its tests and runs before the next starts.
+A SIP test harness (scripted UAs that place, answer, transfer and check
+audio, SIPp-style) grows with every milestone and runs in CI.
+
+1. **Foundations**: repo layout, `go.work`, pbxd on `app-as-service`,
+   store with migrations and tenants, sign-in and roles, `pbxapi` on
+   clienthost (Unix socket, wss), an admin command to bootstrap the first
+   tenant and admin.
+2. **SIP core**: parser (fuzzed from the first day), transactions,
+   UDP/TCP/TLS transports, digest auth, registrar with device status
+   (qualify), bans and rate limits.
+3. **Media core**: RTP/RTCP, G.711, RFC 4733 DTMF, jitter buffer, WAV
+   playback and recording, tones.
+4. **First calls**: B2BUA extension-to-extension calls, hold with music,
+   blind and attended transfer (REFER/Replaces), forward/DND/call
+   waiting, NAT handling, CDR/CEL. *Desk phones can call each other.*
+5. **The outside world and call flow**: trunks (registration and IP),
+   numbers, inbound and outbound routes, emergency route, class of
+   service; nodes: extension, ring group, IVR, time condition (own
+   schedules), announcement, voicemail (with e-mail and MWI), HTTP lookup
+   node, program node and the call-control API. *A usable office PBX.*
+6. **TUI**: admin, operator live panel, user view, softphone without
+   audio devices first (for tests), then with `audiodev`.
+7. **WUI**: admin/operator/user views, graph editor; WebRTC phone (WSS,
+   ICE-lite, DTLS-SRTP, G.711).
+8. **GUI**: the same views on desktop-ui; softphone on `audiodev`.
+9. **Breadth**: queues, agents, supervisors, wallboard and reports (D8);
+   conferences, park/pickup, paging/intercom, BLF/presence, SRTP, G.722,
+   Opus, SIP trace view in all three UIs, backups.
+10. Pinned items, as each is decided.
+
+## Open
+
+None.
+
+## Pinned
+
+Research §9 Q8–Q14 (provisioning, regions, prompts, AI, comms-chat-team
+integration, fax/video, HA) and D8's advanced contact-centre features are
+pinned in [../todo](../todo), each with the proposal made in the review.

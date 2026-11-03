@@ -1,0 +1,19 @@
+- pinned from the design review (docs/design.md), to decide later; the proposal made in the review is kept with each
+- phone provisioning (desk phones configure themselves from the PBX)
+	- proposed: Yealink, Grandstream, Snom first, then Poly and Fanvil; QR provisioning for third-party softphones
+- regions and regulation
+	- proposed: US and EU both
+	- US: 911 dialable without a prefix + notify the front desk (Kari's Law), a location per device (RAY BAUM's), pass STIR/SHAKEN Identity through
+	- EU: retention limits for recordings, CDRs, voicemail (GDPR); recording announcements
+- recorded prompts ("please leave a message", digits, ...)
+	- proposed: Asterisk's core sounds to start (CC-BY-SA, with attribution); admins record their own or generate them with TTS through a plugin
+- AI (transcription, summaries, voice agents)
+	- proposed: plugins on record / play / program-node, after the core works
+- integration with comms-chat-team (shared presence, click-to-call from chat, missed calls in chat)
+	- proposed: later; keep the API ready for it
+- fax and video
+	- proposed: T.38 fax later; video passed through between devices without transcoding (video phones, door phones)
+- contact centre, advanced (D8 builds queues, agents, supervisors, reports)
+	- skills-based routing, queue callback (keep the caller's place), outbound dialer
+- high availability
+	- proposed: v1 backup/restore + hot standby; clustering later
