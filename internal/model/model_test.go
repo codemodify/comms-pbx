@@ -71,10 +71,35 @@ func TestSchedule(t *testing.T) {
 			t.Errorf("%v: open %v (%s), want %v", c.at, open, why, c.open)
 		}
 	}
+	// why, and when it changes
+	if _, why := Open(s, time.Date(2026, 11, 3, 10, 0, 0, 0, ny)); why != "open tue 09:00-17:30 America/New_York; closes tue 2026-11-03 17:30" {
+		t.Errorf("why %q", why)
+	}
+	if _, why := Open(s, time.Date(2026, 12, 24, 12, 0, 0, 0, ny)); !strings.HasPrefix(why, "closed on 2026-12-24 (") || !strings.HasSuffix(why, "; opens mon 2026-12-28 09:00") {
+		t.Errorf("why %q", why)
+	}
+
+	// hours past midnight; and across the night clocks go back
+	night := pbxapi.Schedule{TimeZone: "America/New_York", Weekly: []pbxapi.WeeklyHours{{Days: []string{"sat"}, From: "22:00", To: "06:00"}}}
+	if err := normalizeSchedule(&night); err != nil {
+		t.Fatal(err)
+	}
+	for at, want := range map[time.Time]bool{
+		time.Date(2026, 10, 31, 23, 0, 0, 0, ny): true,  // Saturday night
+		time.Date(2026, 11, 1, 5, 30, 0, 0, ny):  true,  // Sunday morning, after DST ended at 02:00
+		time.Date(2026, 11, 1, 6, 0, 0, 0, ny):   false, // the night's end
+		time.Date(2026, 11, 1, 23, 0, 0, 0, ny):  false, // Sunday night
+	} {
+		if open, why := Open(night, at); open != want {
+			t.Errorf("night at %v: %v (%s), want %v", at, open, why, want)
+		}
+	}
+
 	for _, bad := range []pbxapi.Schedule{
 		{TimeZone: "Mars/Olympus", Weekly: s.Weekly},
 		{TimeZone: "UTC"},
-		{TimeZone: "UTC", Weekly: []pbxapi.WeeklyHours{{Days: []string{"mon"}, From: "18:00", To: "09:00"}}},
+		{TimeZone: "UTC", Weekly: []pbxapi.WeeklyHours{{Days: []string{"mon"}, From: "24:00", To: "09:00"}}},
+		{TimeZone: "UTC", Weekly: []pbxapi.WeeklyHours{{Days: []string{"mon"}, From: "9:00", To: "17:00"}}},
 		{TimeZone: "UTC", Weekly: []pbxapi.WeeklyHours{{Days: []string{"monday"}, From: "09:00", To: "17:00"}}},
 		{TimeZone: "UTC", Weekly: s.Weekly, Closed: []pbxapi.DateRange{{From: "2026-12-26", To: "2026-12-24"}}},
 	} {

@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/codemodify/comms-pbx/pbxapi"
 	randomx "goframework.io/xtend-random"
@@ -513,41 +512,21 @@ func normalizeIVR(v *pbxapi.IVR) error {
 }
 
 func normalizeSchedule(s *pbxapi.Schedule) error {
-	if s.TimeZone == "" {
-		return invalid("a schedule has a time zone: Europe/Berlin, America/New_York")
-	}
-	if _, err := time.LoadLocation(s.TimeZone); err != nil {
-		return invalid("time zone %q", s.TimeZone)
-	}
 	if len(s.Weekly) == 0 {
 		return invalid("a schedule has opening hours")
 	}
-	for _, hours := range s.Weekly {
-		if len(hours.Days) == 0 {
-			return invalid("opening hours are on some days")
-		}
-		for i, day := range hours.Days {
-			hours.Days[i] = strings.ToLower(day)
-			if !slices.Contains(weekdays, hours.Days[i]) {
-				return invalid("day %q: mon, tue, wed, thu, fri, sat, sun", day)
-			}
-		}
-		if !clock.MatchString(hours.From) || !clock.MatchString(hours.To) || hours.From == "24:00" || hours.From >= hours.To {
-			return invalid("hours %s-%s: 15:04 to 15:04, the end after the start (split hours past midnight)", hours.From, hours.To)
+	for i := range s.Weekly {
+		for j, day := range s.Weekly[i].Days {
+			s.Weekly[i].Days[j] = strings.ToLower(day)
 		}
 	}
 	for i := range s.Closed {
-		closed := &s.Closed[i]
-		if closed.To == "" {
-			closed.To = closed.From
-		}
-		from, err1 := time.Parse(time.DateOnly, closed.From)
-		to, err2 := time.Parse(time.DateOnly, closed.To)
-		if err1 != nil || err2 != nil || to.Before(from) {
-			return invalid("closed %s to %s: dates as 2006-01-02, the end not before the start", closed.From, closed.To)
+		if s.Closed[i].To == "" {
+			s.Closed[i].To = s.Closed[i].From
 		}
 	}
-	return nil
+	_, err := ScheduleOf(*s)
+	return err
 }
 
 func normalizeLookup(l *pbxapi.HTTPLookup) error {

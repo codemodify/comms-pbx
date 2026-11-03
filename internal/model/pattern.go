@@ -2,7 +2,6 @@ package model
 
 import (
 	"strings"
-	"time"
 
 	"github.com/codemodify/comms-pbx/pbxapi"
 )
@@ -130,33 +129,4 @@ func MatchCaller(pattern, caller string) bool {
 	}
 	_, ok := p.Match(caller)
 	return ok
-}
-
-// Open says whether s is open at t, and a few words on why.
-func Open(s pbxapi.Schedule, t time.Time) (bool, string) {
-	location, err := time.LoadLocation(s.TimeZone)
-	if err != nil {
-		return false, "its time zone does not load"
-	}
-	local := t.In(location)
-	date := local.Format(time.DateOnly)
-	for _, closed := range s.Closed {
-		if closed.From <= date && date <= closed.To {
-			why := "closed on " + date
-			if closed.Name != "" {
-				why += " (" + closed.Name + ")"
-			}
-			return false, why
-		}
-	}
-	day := weekdays[local.Weekday()]
-	now := local.Format("15:04")
-	for _, hours := range s.Weekly {
-		for _, open := range hours.Days {
-			if open == day && hours.From <= now && now < hours.To {
-				return true, "open " + day + " " + hours.From + "-" + hours.To + " " + s.TimeZone
-			}
-		}
-	}
-	return false, "outside the hours, " + day + " " + now + " " + s.TimeZone
 }
