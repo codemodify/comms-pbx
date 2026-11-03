@@ -1,4 +1,4 @@
-// Package engine is pbxd's call engine (design D4, P14): it takes a call
+// Package engine is pbxd's call engine (design D4, D14): it takes a call
 // through a tenant's call flow, node by node, driving call legs through
 // interfaces. SIP and WebRTC legs implement them once goframework.io's
 // networking modules land; Trace implements them with simulated legs, so

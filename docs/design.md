@@ -28,6 +28,8 @@ application is logged in [../goframework-gaps.md](../goframework-gaps.md)
 (`networking-sip`, `networking-rtp`, `codecs-audio-*`, ...) once the
 framework takes it.
 
+Superseded by D13: the framework took it, and builds it.
+
 ### D3. Three UIs, each for admins, operators and users
 
 TUI, GUI and WUI each serve every role: admins (configure the system),
@@ -205,26 +207,7 @@ audio, SIPp-style) grows with every milestone and runs in CI.
    Opus, SIP trace view in all three UIs, backups.
 10. Pinned items, as each is decided.
 
-## Open
-
-- **DIDs and phones' MACs across tenants** (from the night's review): a
-  number or a MAC is claimed install-wide by whichever tenant adds it
-  first, so one tenant can take another's before it does. Proposed:
-  providers assign DIDs (and the MACs of the phones they ship) to
-  tenants; tenant admins route only what was assigned to them.
-- ~~Concurrent edits~~: done the same night: a put naming an `updated`
-  older than the object's is refused with `ErrConflict` (the UIs' editors
-  and self-service send it; imports, without it, are not checked).
-
-## Pinned
-
-Research §9 Q8–Q14 (provisioning, regions, prompts, AI, comms-chat-team
-integration, fax/video, HA) and D8's advanced contact-centre features are
-pinned in [../todo](../todo), each with the proposal made in the review.
-
-## Proposed (awaiting review)
-
-### P13. SIP and media built in goframework.io, not here (written 2026-11-03, night)
+### D13. SIP and media built in goframework.io, not here (2026-11-03)
 
 D2 had comms-pbx write the SIP and media stack "in a shape that can move
 into goframework.io once the framework takes it". The framework took it
@@ -236,7 +219,7 @@ accepts gaps #1–#10 as in-house modules (`networking-sip`, `-sdp`,
 note first and the building in waves after it. Writing the same stack
 here in parallel would duplicate that work and fork its API.
 
-Proposed: comms-pbx builds on those modules as they land and does not
+Decided: comms-pbx builds on those modules as they land and does not
 write its own; until then it builds everything above SIP, which needs
 none of it. The build plan's order changes accordingly (D12):
 - done ahead of milestones 2–4: the configuration half of milestone 5:
@@ -252,8 +235,7 @@ none of it. The build plan's order changes accordingly (D12):
   needs written down for the telephony design note (goframework-gaps.md
   #1–#7).
 
-
-### P14. The call engine drives channels; Trace is the engine on simulated ones (written 2026-11-03, night)
+### D14. The call engine drives channels; Trace is the engine on simulated ones (2026-11-03)
 
 goframework.io's telephony.md (designed the same night) leaves to pbxd
 "which legs, and what to relay", "the ring group's strategy and hunt
@@ -271,21 +253,52 @@ written now, apart from SIP:
   what a trace says is what a call does, by construction. The same steps
   observed on real calls become the call event log (CEL).
 
-## Progress (2026-11-03, night)
+### D15. Providers assign DIDs and MACs to tenants (2026-11-03)
+
+A DID and a desk phone's MAC are install-wide: before D15 whichever
+tenant added one first had it, so a tenant could take another's number
+before it did. Now a provider assigns them (`pbxapi.Tenants.Assign`,
+`Unassign`, `Assignments`; pbxctl's `tenants assign`, every UI's Tenants
+page), and a tenant's DIDs and devices take only what was assigned to it:
+- a DID's number, or a device's MAC, not assigned to the tenant is
+  `ErrForbidden`, whether free or another tenant's (which stays unsaid);
+- a provider's own put assigns a free number or MAC on the way (the
+  machine's administrator loading an office), never another tenant's;
+- a number or MAC is taken back only once no DID or device of the
+  tenant's has it (`ErrInUse`); a tenant deleted gives its back;
+- DIDs come in blocks: `+12125550100..199` assigns 100 numbers, up to
+  10,000 at once;
+- an install upgraded keeps what its tenants hold: the migration assigns
+  each the DIDs and MACs it has.
+
+## Open
+
+- ~~DIDs and phones' MACs across tenants~~: decided, D15.
+- ~~Concurrent edits~~: done the same night: a put naming an `updated`
+  older than the object's is refused with `ErrConflict` (the UIs' editors
+  and self-service send it; imports, without it, are not checked).
+
+## Pinned
+
+Research §9 Q8–Q14 (provisioning, regions, prompts, AI, comms-chat-team
+integration, fax/video, HA) and D8's advanced contact-centre features are
+pinned in [../todo](../todo), each with the proposal made in the review.
+
+## Progress (2026-11-03)
 
 Against D12's build plan:
 
 | Step | State |
 | --- | --- |
 | 1. Foundations | done: pbxd, store (SQLite, migrations), tenants, users, four roles, sessions, audit log, pbxapi over goframework's protocol, pbxctl |
-| 2. SIP core | goframework.io's networking-sip (P13): designed in its telephony.md, wave 1; pbxd's side ready: tenants by SIP domain, credentials, the location service, the guard |
-| 3. Media core | goframework.io's networking-rtp, codecs-audio-g711, audio-dsp (P13), wave 1 |
-| 4. First calls | the call engine (P14) runs calls against legs; waits for SIP legs |
+| 2. SIP core | goframework.io's networking-sip (D13): designed in its telephony.md, wave 1; pbxd's side ready: tenants by SIP domain, credentials, the location service, the guard |
+| 3. Media core | goframework.io's networking-rtp, codecs-audio-g711, audio-dsp (D13), wave 1 |
+| 4. First calls | the call engine (D14) runs calls against legs; waits for SIP legs |
 | 5. Outside world and call flow | the configuration: done (every object kind, Check, Trace, HTTP lookup service); trunks' registration waits for SIP |
 | 6. TUI | done, without the softphone (needs SIP, RTP, system-audio) |
 | 7. WUI | done, without the browser phone (needs WebRTC) |
 | 8. GUI | done, without the softphone |
 | 9. Breadth | call records (CDR/CEL) done; the rest waits for calls |
 
-Waiting for the owner: P13 (SIP and media in goframework.io, not here)
-and P14 (the call engine; Trace as the engine).
+Nothing waits for the owner: P13 and P14 became D13 and D14, and the DIDs
+and MACs question D15 (2026-11-03).

@@ -73,7 +73,7 @@ type Config struct {
 	Database string `json:"database,omitempty"`
 	// Web serves the web UI's page, when given.
 	Web *Web `json:"web,omitempty"`
-	// SIP is how phones reach the PBX (milestone 2 on: design P13).
+	// SIP is how phones reach the PBX (milestone 2 on: design D13).
 	SIP SIP `json:"sip,omitempty"`
 }
 
