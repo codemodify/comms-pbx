@@ -84,11 +84,15 @@ type Put struct {
 	Object pbxapi.Object
 	Claims []model.Claim
 	Refs   []model.Ref
+	// Assign assigns the object's tenant the assigned claims' keys no
+	// tenant has (a provider's put); without it they must be assigned to
+	// it already.
+	Assign bool
 }
 
 // PutObject keeps one object: PutObjects of one.
 func (thisRef *Store) PutObject(ctx context.Context, o pbxapi.Object, claims []model.Claim, refs []model.Ref) (pbxapi.Object, error) {
-	kept, err := thisRef.PutObjects(ctx, []Put{{o, claims, refs}})
+	kept, err := thisRef.PutObjects(ctx, []Put{{Object: o, Claims: claims, Refs: refs}})
 	if err != nil {
 		return pbxapi.Object{}, err
 	}
@@ -100,7 +104,8 @@ func (thisRef *Store) PutObject(ctx context.Context, o pbxapi.Object, claims []m
 // replaced keeps its tenant and kind. Every object pointed at must be in
 // the same tenant, kept already or among puts (so objects may point at
 // each other, and at themselves: an IVR repeating), and of a kind the ref
-// allows; every claim must be free.
+// allows; every claim must be free, and an assigned claim's key assigned
+// to the object's tenant (or free, and then assigned, with Put.Assign).
 func (thisRef *Store) PutObjects(ctx context.Context, puts []Put) ([]pbxapi.Object, error) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	kept := make([]pbxapi.Object, len(puts))
@@ -171,6 +176,11 @@ func (thisRef *Store) PutObjects(ctx context.Context, puts []Put) ([]pbxapi.Obje
 		for i, put := range puts {
 			o := kept[i]
 			for _, claim := range put.Claims {
+				if claim.Assigned {
+					if err := takeAssigned(ctx, tx, o, claim, put.Assign, now); err != nil {
+						return err
+					}
+				}
 				if _, err := tx.ExecContext(ctx, "INSERT INTO claims (scope, key, object_id) VALUES (?, ?, ?)", claim.Scope, claim.Key, o.ID); err != nil {
 					if errors.Is(translate(err), pbxapi.ErrExists) {
 						// the holder is named only within the tenant: another

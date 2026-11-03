@@ -40,3 +40,19 @@ func (thisRef tenantsStub) Update(ctx context.Context, in Tenant) (Tenant, error
 func (thisRef tenantsStub) Delete(ctx context.Context, in string) error {
 	return thisRef.caller.Invoke(ctx, tenantsAPI+".Delete", in, nil)
 }
+
+func (thisRef tenantsStub) Assignments(ctx context.Context, in string) ([]Assignment, error) {
+	var out []Assignment
+	err := thisRef.caller.Invoke(ctx, tenantsAPI+".Assignments", in, &out)
+	return out, err
+}
+
+func (thisRef tenantsStub) Assign(ctx context.Context, in AssignInput) ([]Assignment, error) {
+	var out []Assignment
+	err := thisRef.caller.Invoke(ctx, tenantsAPI+".Assign", in, &out)
+	return out, err
+}
+
+func (thisRef tenantsStub) Unassign(ctx context.Context, in AssignInput) error {
+	return thisRef.caller.Invoke(ctx, tenantsAPI+".Unassign", in, nil)
+}

@@ -31,7 +31,7 @@ import (
 //go:generate go run goframework.io/app-plugin/stub -typescript ../wui/web/src/pbxapi.ts -client app-client-typescript -events Config=Events Auth System Tenants Users Audit Config Live Calls
 
 // Version is the API's version.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // SocketName is pbxd's Unix socket's name in its runtime folder.
 const SocketName = "pbxd.sock"
@@ -98,6 +98,15 @@ type Tenants interface {
 	Update(ctx context.Context, in Tenant) (Tenant, error)
 	// Delete removes a tenant and everything it owns.
 	Delete(ctx context.Context, id string) error
+	// Assignments are the DIDs and MACs assigned to a tenant ("" for every
+	// tenant's, for providers): what its DIDs and devices may take.
+	Assignments(ctx context.Context, tenantID string) ([]Assignment, error)
+	// Assign hands keys to a tenant, all or none: ErrExists when one is
+	// another tenant's. Providers only.
+	Assign(ctx context.Context, in AssignInput) ([]Assignment, error)
+	// Unassign takes keys back, all or none: ErrInUse while the tenant's
+	// DID or device has one. Providers only.
+	Unassign(ctx context.Context, in AssignInput) error
 }
 
 // Users are the people who sign in. Providers manage every user; admins
@@ -176,6 +185,33 @@ type TenantInput struct {
 	Slug string `json:"slug"`
 	Name string `json:"name"`
 }
+
+// The kinds of assignment: what a provider hands out to tenants, install
+// wide, and a tenant takes only once assigned.
+const (
+	AssignDID = "did" // a number the carrier delivers, E.164
+	AssignMAC = "mac" // a desk phone the provider ships
+)
+
+// Assignment is a DID or a MAC assigned to a tenant.
+type Assignment struct {
+	Kind     string    `json:"kind"` // AssignDID or AssignMAC
+	Key      string    `json:"key"`
+	TenantID string    `json:"tenantId"`
+	Created  time.Time `json:"created"`
+}
+
+// AssignInput is keys of one kind for a tenant: at most MaxAssign at once.
+// A DID key may be a block: "+12125550100..199" (the last digits replaced)
+// or "+12125550100..+12125550199".
+type AssignInput struct {
+	TenantID string   `json:"tenantId,omitempty"` // Assign's; Unassign's is the key's
+	Kind     string   `json:"kind"`
+	Keys     []string `json:"keys"`
+}
+
+// MaxAssign bounds an AssignInput's keys, blocks expanded: 10,000 numbers.
+const MaxAssign = 10000
 
 // User is a person who signs in. TenantID is empty for providers.
 // Username is lowercase letters, digits, dots, dashes and underscores.

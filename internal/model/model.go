@@ -30,6 +30,10 @@ var EmergencyNumbers = []string{"911", "933", "112", "999", "000", "110", "119",
 type Claim struct {
 	Scope, Key string
 	What       string // for messages: "number 201"
+	// Assigned claims are of the install-wide scopes a provider hands out
+	// (pbxapi.AssignDID, AssignMAC): a tenant takes only the keys a
+	// provider assigned to it.
+	Assigned bool
 }
 
 // Ref is an object another points at, and the kinds it may be.
@@ -355,7 +359,7 @@ func normalizeDevice(d *pbxapi.Device) error {
 	}
 	if d.MAC != "" {
 		mac, err := net.ParseMAC(d.MAC)
-		if err != nil || len(mac) != 6 {
+		if err != nil {
 			return invalid("MAC %q", d.MAC)
 		}
 		d.MAC = strings.ReplaceAll(mac.String(), ":", "")
@@ -585,14 +589,14 @@ func Claims(o pbxapi.Object) []Claim {
 	switch o.Kind {
 	case pbxapi.KindExtension, pbxapi.KindRingGroup, pbxapi.KindIVR:
 		if o.Number != "" {
-			claims = append(claims, Claim{"dial:" + o.TenantID, o.Number, "number " + o.Number})
+			claims = append(claims, Claim{Scope: "dial:" + o.TenantID, Key: o.Number, What: "number " + o.Number})
 		}
 	case pbxapi.KindDID:
-		claims = append(claims, Claim{"did", o.Number, "DID " + o.Number})
+		claims = append(claims, Claim{pbxapi.AssignDID, o.Number, "DID " + o.Number, true})
 	case pbxapi.KindDevice:
-		claims = append(claims, Claim{"sip:" + o.TenantID, strings.ToLower(o.Device.Username), "SIP username " + o.Device.Username})
+		claims = append(claims, Claim{Scope: "sip:" + o.TenantID, Key: strings.ToLower(o.Device.Username), What: "SIP username " + o.Device.Username})
 		if o.Device.MAC != "" {
-			claims = append(claims, Claim{"mac", o.Device.MAC, "MAC " + o.Device.MAC})
+			claims = append(claims, Claim{pbxapi.AssignMAC, o.Device.MAC, "MAC " + o.Device.MAC, true})
 		}
 	}
 	return claims

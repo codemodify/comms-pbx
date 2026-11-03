@@ -503,8 +503,61 @@ function auditPage(): Page {
 	};
 }
 
+// blocks are numbers with their runs folded into blocks, as Tenants.Assign
+// takes them: "+12125550100..199".
+function blocks(numbers: string[]): string[] {
+	const sorted = [...numbers].sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
+	const value = (n: string) => BigInt(n.replace(/^\+/, ""));
+	const out: string[] = [];
+	for (let i = 0; i < sorted.length;) {
+		let j = i;
+		while (j + 1 < sorted.length && sorted[j + 1].length === sorted[j].length && /^\+?\d+$/.test(sorted[j]) && /^\+?\d+$/.test(sorted[j + 1]) && value(sorted[j + 1]) === value(sorted[j]) + 1n) j++;
+		if (j === i) out.push(sorted[i]);
+		else {
+			const first = sorted[i], last = sorted[j];
+			let prefix = 0;
+			while (first[prefix] === last[prefix]) prefix++;
+			out.push(first + ".." + last.slice(prefix));
+		}
+		i = j + 1;
+	}
+	return out;
+}
+
+// assigned says what is assigned to a tenant: "+12125550100..109 (10 DIDs);
+// 0004f2aabbcc (1 MAC)", the first few blocks of each.
+function assigned(all: api.Assignment[], tenantId: string): string {
+	const parts: string[] = [];
+	for (const kind of ["did", "mac"]) {
+		const keys = all.filter((a) => a.tenantId === tenantId && a.kind === kind).map((a) => a.key);
+		if (keys.length === 0) continue;
+		const shown = kind === "did" ? blocks(keys) : keys;
+		const what = kind.toUpperCase() + (keys.length === 1 ? "" : "s");
+		parts.push(shown.slice(0, 4).join(", ") + (shown.length > 4 ? ", …" : "") + ` (${keys.length} ${what})`);
+	}
+	return parts.join("; ") || "none";
+}
+
 function tenantsPage(): Page {
 	const element = h("div");
+	let assignments: api.Assignment[] = [];
+	// assign hands a tenant DIDs and desk phones' MACs, or takes them back:
+	// what its admins may route and provision
+	const assign = (t: api.Tenant) => {
+		const dids = h("input", { placeholder: "+12125550100..199, +13105550000" }), macs = h("input", { placeholder: "the desk phones shipped to it: 0004f2aabbcc" });
+		const undids = h("input", { placeholder: "each let go of first: no DID or phone on it" }), unmacs = h("input");
+		const keys = (input: HTMLInputElement) => input.value.split(",").map((k) => k.trim()).filter((k) => k !== "");
+		dialog("Numbers and phones of " + t.slug, fields(["Assigned", h("p", {}, assigned(assignments, t.id))], ["Assign DIDs", dids], ["Assign MACs", macs],
+			["Take back DIDs", undids], ["Take back MACs", unmacs]), [
+			{ label: "Cancel" },
+			{ label: "Save", kind: "primary", run: async () => {
+				if (keys(undids).length) await tenants.Unassign({ kind: "did", keys: keys(undids) });
+				if (keys(unmacs).length) await tenants.Unassign({ kind: "mac", keys: keys(unmacs) });
+				if (keys(dids).length) await tenants.Assign({ tenantId: t.id, kind: "did", keys: keys(dids) });
+				if (keys(macs).length) await tenants.Assign({ tenantId: t.id, kind: "mac", keys: keys(macs) });
+			} },
+		]);
+	};
 	const create = () => {
 		const slug = h("input", { required: true, placeholder: "acme: in logins (alice@acme) and SIP domains" }), name = h("input", { required: true });
 		dialog("New tenant", fields(["Slug", slug], ["Name", name]), [
@@ -530,6 +583,8 @@ function tenantsPage(): Page {
 				fillTenants(all);
 				showWho();
 			} },
+			// the one dialog shows the numbers instead: closed first, left open after
+			{ label: "Numbers and phones", run: async () => { $<HTMLDialogElement>("dialog").close(); assign(t); return false; } },
 			{ label: "Cancel" },
 			{ label: "Save", kind: "primary", run: async () => { await tenants.Update({ ...t, name: name.value, disabled: disabled.checked }); } },
 		]);
@@ -537,8 +592,10 @@ function tenantsPage(): Page {
 	return {
 		title: "Tenants", element, refresh: async () => {
 			const list = (await tenants.List()) ?? [];
+			assignments = (await tenants.Assignments("")) ?? [];
 			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, "Tenants"), h("button", { type: "button", class: "primary", click: create }, "New")),
-				table(["Slug", "Name", "Created", ""], list, (t) => [t.slug, t.name, new Date(t.created).toLocaleDateString(), t.disabled ? "disabled" : ""], edit));
+				table(["Slug", "Name", "Numbers and phones", "Created", ""], list,
+					(t) => [t.slug, t.name, assigned(assignments, t.id), new Date(t.created).toLocaleDateString(), t.disabled ? "disabled" : ""], edit));
 		},
 	};
 }

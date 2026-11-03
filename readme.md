@@ -15,7 +15,7 @@ on the local [goframework.io](https://goframework.io).
   sessions, the audit log), sign-in and roles, `pbxapi` over goframework's
   application protocol, `pbxctl`.
 - The PBX's configuration (milestone 5's first half, ahead of SIP: design
-  P13): extensions, devices, trunks, DIDs, routes, classes of service,
+  D13): extensions, devices, trunks, DIDs, routes, classes of service,
   ring groups, IVRs, schedules, time conditions, announcements, voicemail,
   prompts, HTTP lookups and program nodes, checked as a whole and traced
   call by call.
@@ -30,13 +30,13 @@ on the local [goframework.io](https://goframework.io).
 - The desktop UI, `pbx-gui`, on goframework's desktop-ui: the same pages
   in a window (Wayland, X11, Windows, macOS); `--headless` paints it into
   a PNG.
-- The call engine (design P14): the call flow run against call legs,
+- The call engine (design D14): the call flow run against call legs,
   ring group strategies, IVRs, forwarding, classes of service, HTTP
   lookups and programs; Trace is the engine on simulated legs. The
   registrar's policy side (tenants by SIP domain, credentials, the
   location service), a built-in fail2ban, call detail records, and
   Calls and Phones pages in every UI.
-- SIP and media: being built in goframework.io (design P13; its
+- SIP and media: being built in goframework.io (design D13; its
   telephony.md); pbxd's SIP and WebRTC legs plug into the engine and the
   registrar when they land.
 
@@ -56,7 +56,13 @@ bin/pbxd &                                             # the user's folders; the
 bin/pbxctl tenants add --slug acme --name "Acme Inc."  # on pbxd's Unix socket: the machine's administrator
 bin/pbxctl users add --login admin --role provider     # asks for the password
 bin/pbxctl users add --login alice@acme --role admin
+bin/pbxctl tenants assign --tenant acme --did +12125550100..199   # the numbers acme's admins may route
+bin/pbxctl tenants assign --tenant acme --mac 805ec0123456        # and the desk phones shipped to it
 ```
+
+DIDs and desk phones' MACs are the provider's to hand out (design D15):
+a tenant's admins use only those assigned to it. What the provider loads
+itself is assigned on the way.
 
 pbxd's Unix socket only lets in pbxd's own user and root, who act as the
 install's provider. For UIs on other machines, add a listener to

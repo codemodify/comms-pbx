@@ -201,7 +201,7 @@ func (thisRef configAPI) PutMany(ctx context.Context, in []pbxapi.Object) ([]pbx
 			old.Device.ExtensionID != o.Device.ExtensionID || old.Device.Secret != o.Device.Secret || old.Device.Username != o.Device.Username) {
 			unregister = append(unregister, o.ID)
 		}
-		puts[i] = store.Put{Object: o, Claims: model.Claims(o), Refs: model.Refs(o)}
+		puts[i] = store.Put{Object: o, Claims: model.Claims(o), Refs: model.Refs(o), Assign: p.provider()}
 	}
 	kept, err := thisRef.store.PutObjects(ctx, puts)
 	if err != nil {

@@ -8,6 +8,19 @@ export interface Announcement {
 	then: Destination;
 }
 
+export interface AssignInput {
+	tenantId?: string;
+	kind: string;
+	keys: string[] | null;
+}
+
+export interface Assignment {
+	kind: string;
+	key: string;
+	tenantId: string;
+	created: string;
+}
+
 export interface AuditEntry {
 	id: number;
 	at: string;
@@ -390,7 +403,7 @@ export interface WeeklyHours {
 }
 
 export const AuthAPI = "github.com/codemodify/comms-pbx/pbxapi.Auth";
-export const AuthVersion = "0.1.0";
+export const AuthVersion = "0.2.0";
 
 export interface Auth {
 	ChangePassword(input: ChangePasswordInput, options?: CallOptions): Promise<void>;
@@ -411,7 +424,7 @@ export function newAuth(caller: Caller): Auth {
 }
 
 export const SystemAPI = "github.com/codemodify/comms-pbx/pbxapi.System";
-export const SystemVersion = "0.1.0";
+export const SystemVersion = "0.2.0";
 
 export interface System {
 	Info(options?: CallOptions): Promise<SystemInfo>;
@@ -426,12 +439,15 @@ export function newSystem(caller: Caller): System {
 }
 
 export const TenantsAPI = "github.com/codemodify/comms-pbx/pbxapi.Tenants";
-export const TenantsVersion = "0.1.0";
+export const TenantsVersion = "0.2.0";
 
 export interface Tenants {
+	Assign(input: AssignInput, options?: CallOptions): Promise<Assignment[] | null>;
+	Assignments(input: string, options?: CallOptions): Promise<Assignment[] | null>;
 	Create(input: TenantInput, options?: CallOptions): Promise<Tenant>;
 	Delete(input: string, options?: CallOptions): Promise<void>;
 	List(options?: CallOptions): Promise<Tenant[] | null>;
+	Unassign(input: AssignInput, options?: CallOptions): Promise<void>;
 	Update(input: Tenant, options?: CallOptions): Promise<Tenant>;
 }
 
@@ -439,15 +455,18 @@ export interface Tenants {
 export function newTenants(caller: Caller): Tenants {
 	caller.use(TenantsAPI, TenantsVersion);
 	return {
+		Assign: (input: AssignInput, options?: CallOptions) => caller.call(TenantsAPI + ".Assign", { value: input }, "value", options) as Promise<Assignment[] | null>,
+		Assignments: (input: string, options?: CallOptions) => caller.call(TenantsAPI + ".Assignments", { value: input }, "value", options) as Promise<Assignment[] | null>,
 		Create: (input: TenantInput, options?: CallOptions) => caller.call(TenantsAPI + ".Create", { value: input }, "value", options) as Promise<Tenant>,
 		Delete: (input: string, options?: CallOptions) => caller.call(TenantsAPI + ".Delete", { value: input }, "none", options) as Promise<void>,
 		List: (options?: CallOptions) => caller.call(TenantsAPI + ".List", {}, "value", options) as Promise<Tenant[] | null>,
+		Unassign: (input: AssignInput, options?: CallOptions) => caller.call(TenantsAPI + ".Unassign", { value: input }, "none", options) as Promise<void>,
 		Update: (input: Tenant, options?: CallOptions) => caller.call(TenantsAPI + ".Update", { value: input }, "value", options) as Promise<Tenant>,
 	};
 }
 
 export const UsersAPI = "github.com/codemodify/comms-pbx/pbxapi.Users";
-export const UsersVersion = "0.1.0";
+export const UsersVersion = "0.2.0";
 
 export interface Users {
 	Create(input: UserInput, options?: CallOptions): Promise<User>;
@@ -470,7 +489,7 @@ export function newUsers(caller: Caller): Users {
 }
 
 export const AuditAPI = "github.com/codemodify/comms-pbx/pbxapi.Audit";
-export const AuditVersion = "0.1.0";
+export const AuditVersion = "0.2.0";
 
 export interface Audit {
 	List(input: AuditQuery, options?: CallOptions): Promise<AuditEntry[] | null>;
@@ -485,7 +504,7 @@ export function newAudit(caller: Caller): Audit {
 }
 
 export const ConfigAPI = "github.com/codemodify/comms-pbx/pbxapi.Config";
-export const ConfigVersion = "0.1.0";
+export const ConfigVersion = "0.2.0";
 
 export interface Config {
 	Check(input: string, options?: CallOptions): Promise<Problem[] | null>;
@@ -514,7 +533,7 @@ export function newConfig(caller: Caller): Config {
 }
 
 export const LiveAPI = "github.com/codemodify/comms-pbx/pbxapi.Live";
-export const LiveVersion = "0.1.0";
+export const LiveVersion = "0.2.0";
 
 export interface Live {
 	Bans(options?: CallOptions): Promise<Ban[] | null>;
@@ -533,7 +552,7 @@ export function newLive(caller: Caller): Live {
 }
 
 export const CallsAPI = "github.com/codemodify/comms-pbx/pbxapi.Calls";
-export const CallsVersion = "0.1.0";
+export const CallsVersion = "0.2.0";
 
 export interface Calls {
 	Get(input: string, options?: CallOptions): Promise<CallRecord>;
@@ -603,9 +622,12 @@ export function implementSystem(implementation: SystemImplementation): Implement
 
 // TenantsImplementation is Tenants as a client implements it, to offer it.
 export interface TenantsImplementation {
+	Assign(input: AssignInput, context: HandlerContext): Promise<Assignment[] | null> | Assignment[] | null;
+	Assignments(input: string, context: HandlerContext): Promise<Assignment[] | null> | Assignment[] | null;
 	Create(input: TenantInput, context: HandlerContext): Promise<Tenant> | Tenant;
 	Delete(input: string, context: HandlerContext): Promise<void> | void;
 	List(context: HandlerContext): Promise<Tenant[] | null> | Tenant[] | null;
+	Unassign(input: AssignInput, context: HandlerContext): Promise<void> | void;
 	Update(input: Tenant, context: HandlerContext): Promise<Tenant> | Tenant;
 }
 
@@ -615,9 +637,12 @@ export function implementTenants(implementation: TenantsImplementation): Impleme
 		api: TenantsAPI,
 		version: TenantsVersion,
 		functions: {
+			Assign: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Assign(input as AssignInput, context) },
+			Assignments: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Assignments(input as string, context) },
 			Create: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Create(input as TenantInput, context) },
 			Delete: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Delete(input as string, context) },
 			List: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.List(context) },
+			Unassign: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Unassign(input as AssignInput, context) },
 			Update: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Update(input as Tenant, context) },
 		},
 	};

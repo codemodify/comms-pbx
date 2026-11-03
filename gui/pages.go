@@ -561,7 +561,8 @@ func newAudit(g *gui) page {
 
 func newTenants(g *gui) page {
 	var tenants []pbxapi.Tenant
-	table := widgets.NewTableView(columns("Slug", "Name", "Created", ""), 0, func(row, col int) string {
+	var assignments []pbxapi.Assignment
+	table := widgets.NewTableView(columns("Slug", "Name", "Numbers and phones", "Created", ""), 0, func(row, col int) string {
 		if row >= len(tenants) {
 			return ""
 		}
@@ -570,7 +571,10 @@ func newTenants(g *gui) page {
 		if t.Disabled {
 			state = "disabled"
 		}
-		return [...]string{t.Slug, t.Name, t.Created.Local().Format("2006-01-02"), state}[col]
+		if col == 2 {
+			return link.Assigned(assignments, t.ID)
+		}
+		return [...]string{t.Slug, t.Name, "", t.Created.Local().Format("2006-01-02"), state}[col]
 	}, nil)
 	refresh := func() {
 		g.call(func(ctx context.Context) error {
@@ -578,9 +582,33 @@ func newTenants(g *gui) page {
 			if err != nil {
 				return err
 			}
-			g.post(func() { tenants = list; table.RowCount = len(list); table.Invalidate() })
+			assigned, err := g.pbx.Tenants.Assignments(ctx, "")
+			if err != nil {
+				return err
+			}
+			g.post(func() { tenants, assignments = list, assigned; table.RowCount = len(list); table.Invalidate() })
 			return nil
 		})
+	}
+	// assign hands a tenant DIDs and desk phones' MACs, or takes them back:
+	// what its admins may route and provision
+	assign := func(row int) {
+		if row < 0 || row >= len(tenants) {
+			return
+		}
+		t := tenants[row]
+		dids, macs := widgets.NewTextField("", "+12125550100..199, +13105550000", nil), widgets.NewTextField("", "the desk phones shipped to it: 0004f2aabbcc", nil)
+		undids, unmacs := widgets.NewTextField("", "each let go of first: no DID or phone on it", nil), widgets.NewTextField("", "", nil)
+		form := widgets.NewForm()
+		form.AddRow("Assigned", widgets.NewLabel(link.Assigned(assignments, t.ID)))
+		form.AddRow("Assign DIDs", dids)
+		form.AddRow("Assign MACs", macs)
+		form.AddRow("Take back DIDs", undids)
+		form.AddRow("Take back MACs", unmacs)
+		g.dialog("Numbers and phones of "+t.Slug, form, action{title: "Cancel", role: widgets.RoleReject},
+			action{title: "Save", role: widgets.RoleAccept, run: g.later(func(ctx context.Context) error {
+				return link.Assign(ctx, g.pbx.Tenants, t.ID, dids.Text, macs.Text, undids.Text, unmacs.Text)
+			})})
 	}
 	create := func() {
 		slug, name := widgets.NewTextField("", "acme: in logins (alice@acme) and SIP domains", nil), widgets.NewTextField("", "Acme Inc.", nil)
@@ -623,8 +651,9 @@ func newTenants(g *gui) page {
 			})})
 	}
 	table.OnActivate = edit
-	header := toolbar("Tenants", widgets.NewButton("Edit", func() { edit(table.Selected) }), widgets.NewButton("New", create))
-	return page{title: "Tenants", content: column(header, table), refresh: refresh}
+	header := toolbar("Tenants", widgets.NewButton("Edit", func() { edit(table.Selected) }),
+		widgets.NewButton("Numbers", func() { assign(table.Selected) }), widgets.NewButton("New", create))
+	return page{title: "Tenants", content: column(header, table), refresh: refresh, impl: table}
 }
 
 // --- Me ------------------------------------------------------------------------------------

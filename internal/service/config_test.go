@@ -60,13 +60,14 @@ func TestConfigRoles(t *testing.T) {
 		}
 	}
 
-	// another tenant's number is taken, and whose it is stays unsaid
+	// another tenant's number is not acme's to take, and whose it is stays
+	// unsaid
 	must(local.config.Put(ctx, pbxapi.Object{TenantID: globex.ID, Kind: pbxapi.KindTrunk, Name: "Globex carrier", ID: "globex-trunk",
 		Trunk: &pbxapi.Trunk{Mode: pbxapi.TrunkIP, Host: "sip.example.com"}}))
 	must(local.config.Put(ctx, pbxapi.Object{TenantID: globex.ID, Kind: pbxapi.KindDID, Name: "Globex secret line", Number: "+12125550100", DID: &pbxapi.DID{TrunkID: "globex-trunk"}}))
 	must(alice.config.Put(ctx, pbxapi.Object{Kind: pbxapi.KindTrunk, Name: "Acme carrier", ID: "acme-trunk", Trunk: &pbxapi.Trunk{Mode: pbxapi.TrunkIP, Host: "sip.example.com"}}))
 	_, err = alice.config.Put(ctx, pbxapi.Object{Kind: pbxapi.KindDID, Name: "x", Number: "+12125550100", DID: &pbxapi.DID{TrunkID: "acme-trunk"}})
-	wantErr(t, "another tenant's DID", err, pbxapi.ErrExists)
+	wantErr(t, "another tenant's DID", err, pbxapi.ErrForbidden)
 	if strings.Contains(err.Error(), "Globex") {
 		t.Fatalf("the error names globex's object: %v", err)
 	}
@@ -111,4 +112,92 @@ func TestConfigRoles(t *testing.T) {
 	wantErr(t, "bob makes an object", err, pbxapi.ErrForbidden)
 	_, err = bobAPIs.config.Check(ctx, "")
 	wantErr(t, "bob checks the tenant", err, pbxapi.ErrForbidden)
+}
+
+func TestAssignments(t *testing.T) {
+	ctx := context.Background()
+	pbx := start(t)
+	local := must(connect(t, pbx.socket, ""))
+	acme := must(local.tenants.Create(ctx, pbxapi.TenantInput{Slug: "acme", Name: "Acme"}))
+	globex := must(local.tenants.Create(ctx, pbxapi.TenantInput{Slug: "globex", Name: "Globex"}))
+	must(local.users.Create(ctx, pbxapi.UserInput{TenantID: acme.ID, Username: "alice", Role: pbxapi.RoleAdmin, Password: password}))
+	must(local.users.Create(ctx, pbxapi.UserInput{TenantID: acme.ID, Username: "olga", Role: pbxapi.RoleOperator, Password: password}))
+	must(local.users.Create(ctx, pbxapi.UserInput{TenantID: acme.ID, Username: "bob", Role: pbxapi.RoleUser, Password: password}))
+	anonymous := must(connect(t, pbx.network, ""))
+	as := func(login string) apis {
+		signed := must(anonymous.auth.SignIn(ctx, pbxapi.SignInInput{Login: login, Password: password}))
+		return must(connect(t, pbx.network, signed.Token))
+	}
+	alice, olga, bob := as("alice@acme"), as("olga@acme"), as("bob@acme")
+	must(alice.config.Put(ctx, pbxapi.Object{Kind: pbxapi.KindTrunk, Name: "carrier", ID: "trunk", Trunk: &pbxapi.Trunk{Mode: pbxapi.TrunkIP, Host: "sip.example.com"}}))
+	must(alice.config.Put(ctx, pbxapi.Object{Kind: pbxapi.KindExtension, Name: "Bob", ID: "bob", Number: "202", Extension: &pbxapi.Extension{}}))
+	did := pbxapi.Object{Kind: pbxapi.KindDID, Name: "main", ID: "main", Number: "+12125550101", DID: &pbxapi.DID{TrunkID: "trunk"}}
+	desk := pbxapi.Object{Kind: pbxapi.KindDevice, Name: "desk", ID: "desk", Device: &pbxapi.Device{ExtensionID: "bob", MAC: "00:04:F2:AA:BB:CC"}}
+
+	// nothing assigned: free numbers and MACs are not acme's either
+	_, err := alice.config.Put(ctx, did)
+	wantErr(t, "an unassigned DID", err, pbxapi.ErrForbidden)
+	_, err = alice.config.Put(ctx, desk)
+	wantErr(t, "an unassigned MAC", err, pbxapi.ErrForbidden)
+
+	// only providers assign
+	block := pbxapi.AssignInput{TenantID: acme.ID, Kind: pbxapi.AssignDID, Keys: []string{"+12125550100..1"}}
+	_, err = alice.tenants.Assign(ctx, block)
+	wantErr(t, "alice assigns", err, pbxapi.ErrForbidden)
+	if got := must(local.tenants.Assign(ctx, block)); len(got) != 2 {
+		t.Fatalf("assigned %+v", got)
+	}
+	must(local.tenants.Assign(ctx, pbxapi.AssignInput{TenantID: acme.ID, Kind: pbxapi.AssignMAC, Keys: []string{"00-04-f2-aa-bb-cc"}}))
+	_, err = local.tenants.Assign(ctx, pbxapi.AssignInput{TenantID: globex.ID, Kind: pbxapi.AssignDID, Keys: []string{"+12125550100"}})
+	wantErr(t, "acme's DID to globex", err, pbxapi.ErrExists)
+	_, err = local.tenants.Assign(ctx, pbxapi.AssignInput{TenantID: acme.ID, Kind: pbxapi.AssignDID, Keys: []string{"212 555 0100"}})
+	wantErr(t, "a number not in E.164", err, pbxapi.ErrInvalid)
+
+	// now alice routes them
+	must(alice.config.Put(ctx, did))
+	must(alice.config.Put(ctx, desk))
+
+	// acme's people see acme's, users none; globex's are not acme's to read
+	if got := must(olga.tenants.Assignments(ctx, "")); len(got) != 3 {
+		t.Fatalf("olga sees %+v", got)
+	}
+	_, err = alice.tenants.Assignments(ctx, globex.ID)
+	wantErr(t, "alice reads globex's", err, pbxapi.ErrForbidden)
+	_, err = bob.tenants.Assignments(ctx, "")
+	wantErr(t, "bob reads acme's", err, pbxapi.ErrForbidden)
+
+	// a provider's put assigns a free number on the way
+	must(local.config.Put(ctx, pbxapi.Object{TenantID: globex.ID, Kind: pbxapi.KindTrunk, Name: "carrier", ID: "globex-trunk", Trunk: &pbxapi.Trunk{Mode: pbxapi.TrunkIP, Host: "sip.example.com"}}))
+	must(local.config.Put(ctx, pbxapi.Object{TenantID: globex.ID, Kind: pbxapi.KindDID, Name: "main", Number: "+13105550100", DID: &pbxapi.DID{TrunkID: "globex-trunk"}}))
+	if got := must(local.tenants.Assignments(ctx, globex.ID)); len(got) != 1 || got[0].Key != "+13105550100" {
+		t.Fatalf("globex's %+v", got)
+	}
+	if got := must(local.tenants.Assignments(ctx, "")); len(got) != 4 {
+		t.Fatalf("every tenant's %+v", got)
+	}
+
+	// taken back only once let go of
+	in := pbxapi.AssignInput{Kind: pbxapi.AssignDID, Keys: []string{"+12125550101"}}
+	err = alice.tenants.Unassign(ctx, in)
+	wantErr(t, "alice unassigns", err, pbxapi.ErrForbidden)
+	err = local.tenants.Unassign(ctx, in)
+	wantErr(t, "unassigning a DID in use", err, pbxapi.ErrInUse)
+	if err := alice.config.Delete(ctx, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := local.tenants.Unassign(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	_, err = alice.config.Put(ctx, did)
+	wantErr(t, "a DID taken back", err, pbxapi.ErrForbidden)
+	entries := must(local.audit.List(ctx, pbxapi.AuditQuery{TenantID: acme.ID}))
+	actions := []string{}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Action, "tenant.") {
+			actions = append(actions, entry.Action+" "+entry.Detail)
+		}
+	}
+	if strings.Join(actions, "; ") != "tenant.unassign did +12125550101; tenant.assign mac 0004f2aabbcc; tenant.assign did +12125550100, +12125550101; tenant.create acme" {
+		t.Fatalf("audit %q", actions)
+	}
 }

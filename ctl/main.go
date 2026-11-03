@@ -13,6 +13,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,21 @@ type tenantSetFlags struct {
 	Slug     string  `flagName:"slug" flagRequired:"true" flagDescription:"the tenant's short name"`
 	Name     *string `flagName:"name" flagDescription:"a new name"`
 	Disabled *bool   `flagName:"disabled" flagDescription:"true stops its users and calls"`
+}
+
+type assignmentsFlags struct {
+	Tenant string `flagName:"tenant" flagDescription:"the tenant's slug; every tenant's for providers without one"`
+}
+
+type assignFlags struct {
+	Tenant string `flagName:"tenant" flagRequired:"true" flagDescription:"the tenant's slug"`
+	DID    string `flagName:"did" flagDescription:"DIDs: +12125550100,+12125550120 or a block +12125550100..199"`
+	MAC    string `flagName:"mac" flagDescription:"desk phones' MACs: 0004f2aabbcc,0004f2aabbcd"`
+}
+
+type unassignFlags struct {
+	DID string `flagName:"did" flagDescription:"DIDs: +12125550100,+12125550120 or a block +12125550100..199"`
+	MAC string `flagName:"mac" flagDescription:"desk phones' MACs: 0004f2aabbcc,0004f2aabbcd"`
 }
 
 type usersListFlags struct {
@@ -170,7 +186,10 @@ func command() (*cliflags.Command, error) {
 			&cliflags.Command{Name: "list", Description: "every tenant you may see", Handler: run(tenantsList)},
 			&cliflags.Command{Name: "add", Description: "add a tenant", Flags: &tenantAddFlags{}, Handler: run(tenantsAdd)},
 			&cliflags.Command{Name: "set", Description: "rename, disable or enable a tenant", Flags: &tenantSetFlags{}, Handler: run(tenantsSet)},
-			&cliflags.Command{Name: "delete", Description: "delete a tenant and everything it owns", Flags: &tenantFlags{}, Handler: run(tenantsDelete)}),
+			&cliflags.Command{Name: "delete", Description: "delete a tenant and everything it owns", Flags: &tenantFlags{}, Handler: run(tenantsDelete)},
+			&cliflags.Command{Name: "assignments", Description: "the DIDs and MACs assigned to a tenant", Flags: &assignmentsFlags{}, Handler: run(tenantsAssignments)},
+			&cliflags.Command{Name: "assign", Description: "assign DIDs and MACs to a tenant", Flags: &assignFlags{}, Handler: run(tenantsAssign)},
+			&cliflags.Command{Name: "unassign", Description: "take DIDs and MACs back from their tenant", Flags: &unassignFlags{}, Handler: run(tenantsUnassign)}),
 		users.AddCommand(
 			&cliflags.Command{Name: "list", Description: "a tenant's users, or the providers", Flags: &usersListFlags{}, Handler: run(usersList)},
 			&cliflags.Command{Name: "add", Description: "add a user; their password is asked for", Flags: &userAddFlags{}, Handler: run(usersAdd)},
@@ -433,6 +452,75 @@ func tenantsDelete(thisRef *ctl, invocation *cliflags.Invocation) error {
 		return err
 	}
 	return thisRef.tenants.Delete(thisRef.ctx, tenant.ID)
+}
+
+func tenantsAssignments(thisRef *ctl, invocation *cliflags.Invocation) error {
+	tenant, err := thisRef.tenant(invocation.Flags.(*assignmentsFlags).Tenant)
+	if err != nil {
+		return err
+	}
+	assignments, err := thisRef.tenants.Assignments(thisRef.ctx, tenant.ID)
+	if err != nil {
+		return err
+	}
+	slugs := map[string]string{}
+	if tenants, err := thisRef.tenants.List(thisRef.ctx); err == nil {
+		for _, tenant := range tenants {
+			slugs[tenant.ID] = tenant.Slug
+		}
+	}
+	return thisRef.show(assignments, func(w *tabwriter.Writer) {
+		for _, a := range assignments {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", a.Kind, a.Key, cmp.Or(slugs[a.TenantID], a.TenantID))
+		}
+	})
+}
+
+// assignInputs are --did's and --mac's keys, as inputs for tenantID.
+func assignInputs(tenantID, dids, macs string) []pbxapi.AssignInput {
+	var inputs []pbxapi.AssignInput
+	if dids != "" {
+		inputs = append(inputs, pbxapi.AssignInput{TenantID: tenantID, Kind: pbxapi.AssignDID, Keys: strings.Split(dids, ",")})
+	}
+	if macs != "" {
+		inputs = append(inputs, pbxapi.AssignInput{TenantID: tenantID, Kind: pbxapi.AssignMAC, Keys: strings.Split(macs, ",")})
+	}
+	return inputs
+}
+
+func tenantsAssign(thisRef *ctl, invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*assignFlags)
+	tenant, err := thisRef.tenant(flags.Tenant)
+	if err != nil {
+		return err
+	}
+	inputs := assignInputs(tenant.ID, flags.DID, flags.MAC)
+	if len(inputs) == 0 {
+		return errors.New("--did or --mac")
+	}
+	var assignments []pbxapi.Assignment
+	for _, in := range inputs {
+		if assignments, err = thisRef.tenants.Assign(thisRef.ctx, in); err != nil {
+			return err
+		}
+	}
+	return thisRef.show(assignments, func(w *tabwriter.Writer) {
+		fmt.Fprintf(w, "%s has %d assigned\n", tenant.Slug, len(assignments))
+	})
+}
+
+func tenantsUnassign(thisRef *ctl, invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*unassignFlags)
+	inputs := assignInputs("", flags.DID, flags.MAC)
+	if len(inputs) == 0 {
+		return errors.New("--did or --mac")
+	}
+	for _, in := range inputs {
+		if err := thisRef.tenants.Unassign(thisRef.ctx, in); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func usersList(thisRef *ctl, invocation *cliflags.Invocation) error {

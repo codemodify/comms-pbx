@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-pbx/internal/auth"
+	"github.com/codemodify/comms-pbx/internal/model"
 	"github.com/codemodify/comms-pbx/internal/store"
 	"github.com/codemodify/comms-pbx/pbxapi"
 	"goframework.io/app-spec/kit/clienthost"
@@ -513,4 +514,113 @@ func (thisRef *throttle) succeeded(keys []string) {
 			f.count--
 		}
 	}
+}
+
+func (thisRef tenantsAPI) Assignments(ctx context.Context, tenantID string) ([]pbxapi.Assignment, error) {
+	p, err := thisRef.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tenantID == "" && !p.provider() {
+		tenantID = p.tenantID
+	}
+	if tenantID != "" && !p.sees(tenantID) {
+		return nil, pbxapi.ErrForbidden
+	}
+	return thisRef.store.Assignments(ctx, tenantID)
+}
+
+// assignKeys are in's keys, DID blocks expanded, normalized, without
+// repeats.
+func assignKeys(in pbxapi.AssignInput) ([]string, error) {
+	if len(in.Keys) == 0 || len(in.Keys) > pbxapi.MaxAssign {
+		return nil, invalid("1 to %d keys at once", pbxapi.MaxAssign)
+	}
+	given := in.Keys
+	if in.Kind == pbxapi.AssignDID {
+		var err error
+		if given, err = model.ExpandDIDs(given, pbxapi.MaxAssign); err != nil {
+			return nil, err
+		}
+	}
+	keys := make([]string, 0, len(given))
+	seen := map[string]bool{}
+	for _, key := range given {
+		key, err := model.NormalizeAssignment(in.Kind, key)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[key] {
+			seen[key] = true
+			keys = append(keys, key)
+		}
+	}
+	return keys, nil
+}
+
+// keysDetail names keys in the audit log: a block by its ends.
+func keysDetail(kind string, keys []string) string {
+	switch len(keys) {
+	case 1:
+		return kind + " " + keys[0]
+	case 2:
+		return kind + " " + keys[0] + ", " + keys[1]
+	}
+	return fmt.Sprintf("%s %s … %s (%d)", kind, keys[0], keys[len(keys)-1], len(keys))
+}
+
+func (thisRef tenantsAPI) Assign(ctx context.Context, in pbxapi.AssignInput) ([]pbxapi.Assignment, error) {
+	p, err := thisRef.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !p.provider() {
+		return nil, pbxapi.ErrForbidden
+	}
+	keys, err := assignKeys(in)
+	if err != nil {
+		return nil, err
+	}
+	added, err := thisRef.store.Assign(ctx, in.TenantID, in.Kind, keys)
+	if err != nil {
+		return nil, err
+	}
+	if len(added) > 0 {
+		if err := thisRef.record(ctx, p, in.TenantID, "tenant.assign", "tenant/"+in.TenantID, keysDetail(in.Kind, added)); err != nil {
+			return nil, err
+		}
+		thisRef.changed(ctx, pbxapi.Change{Kind: "tenant", ID: in.TenantID, TenantID: in.TenantID, Op: "updated"})
+	}
+	return thisRef.store.Assignments(ctx, in.TenantID)
+}
+
+func (thisRef tenantsAPI) Unassign(ctx context.Context, in pbxapi.AssignInput) error {
+	p, err := thisRef.caller(ctx)
+	if err != nil {
+		return err
+	}
+	if !p.provider() {
+		return pbxapi.ErrForbidden
+	}
+	keys, err := assignKeys(in)
+	if err != nil {
+		return err
+	}
+	removed, err := thisRef.store.Unassign(ctx, in.Kind, keys)
+	if err != nil {
+		return err
+	}
+	byTenant := map[string][]string{}
+	for _, key := range keys {
+		if tenantID, ok := removed[key]; ok {
+			byTenant[tenantID] = append(byTenant[tenantID], key)
+		}
+	}
+	for tenantID, keys := range byTenant {
+		if err := thisRef.record(ctx, p, tenantID, "tenant.unassign", "tenant/"+tenantID, keysDetail(in.Kind, keys)); err != nil {
+			return err
+		}
+		thisRef.changed(ctx, pbxapi.Change{Kind: "tenant", ID: tenantID, TenantID: tenantID, Op: "updated"})
+	}
+	return nil
 }

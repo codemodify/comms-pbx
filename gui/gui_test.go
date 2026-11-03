@@ -16,6 +16,7 @@ import (
 	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
 	ui "goframework.io/desktop-ui"
+	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/platform"
 )
 
@@ -144,4 +145,10 @@ func TestLocalAdministratorTracesAndEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(t, application, "the change shown", func() bool { return objects.table.CellText(2, 1) == "Robert" })
+
+	// Tenants: the numbers and phones the office's import took
+	g.tabs.Select(7)
+	tenants := g.pages[7].impl.(*widgets.TableView)
+	want := "+12125550100..1 (2 DIDs); 805ec0123456, 805ec0123457 (2 MACs)"
+	wait(t, application, "acme's numbers", func() bool { return tenants.RowCount == 1 && tenants.CellText(0, 2) == want })
 }

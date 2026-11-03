@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/codemodify/comms-pbx/internal/link"
 	"github.com/codemodify/comms-pbx/pbxapi"
 	ui "goframework.io/terminal-ui"
 	widgets "goframework.io/terminal-ui-widgets"
@@ -169,15 +170,17 @@ func (thisRef *usersPage) remove() {
 
 // tenantsPage is the install's tenants, for providers.
 type tenantsPage struct {
-	t       *tui
-	table   *widgets.Table
-	tenants []pbxapi.Tenant
+	t           *tui
+	table       *widgets.Table
+	tenants     []pbxapi.Tenant
+	assignments []pbxapi.Assignment
 }
 
 func newTenants(t *tui) page {
 	p := &tenantsPage{t: t}
 	p.table = widgets.NewTable([]widgets.Column{
-		{Title: "Slug", Width: ui.Fill(1)}, {Title: "Name", Width: ui.Fill(2)}, {Title: "Created", Width: ui.Cells(17)}, {Title: "", Width: ui.Cells(9)},
+		{Title: "Slug", Width: ui.Fill(1)}, {Title: "Name", Width: ui.Fill(2)}, {Title: "Numbers and phones", Width: ui.Fill(3)},
+		{Title: "Created", Width: ui.Cells(17)}, {Title: "", Width: ui.Cells(9)},
 	}, 0, func(row, column int) string {
 		if row >= len(p.tenants) {
 			return ""
@@ -189,6 +192,8 @@ func newTenants(t *tui) page {
 		case 1:
 			return tenant.Name
 		case 2:
+			return link.Assigned(p.assignments, tenant.ID)
+		case 3:
 			return tenant.Created.Local().Format("2006-01-02 15:04")
 		}
 		if tenant.Disabled {
@@ -199,6 +204,7 @@ func newTenants(t *tui) page {
 	p.table.SetHeight(ui.Fill(1))
 	p.table.SetBorder(true, "Tenants")
 	p.table.AddCommand(ui.Command{Name: "tenant.new", Title: "New", Keys: []string{"n", "insert"}, Run: p.create})
+	p.table.AddCommand(ui.Command{Name: "tenant.assign", Title: "Numbers", Keys: []string{"a"}, Run: p.assign})
 	p.table.AddCommand(ui.Command{Name: "tenant.delete", Title: "Delete", Keys: []string{"delete"}, Run: p.remove})
 	p.table.OnActivate(func(int) { p.edit() })
 	return page{title: "Tenants", widget: p.table, refresh: p.refresh}
@@ -210,8 +216,12 @@ func (thisRef *tenantsPage) refresh() {
 		if err != nil {
 			return err
 		}
+		assignments, err := thisRef.t.pbx.Tenants.Assignments(ctx, "")
+		if err != nil {
+			return err
+		}
 		thisRef.t.app.Do(func() {
-			thisRef.tenants = tenants
+			thisRef.tenants, thisRef.assignments = tenants, assignments
 			thisRef.table.SetCount(len(tenants))
 			thisRef.table.Invalidate()
 		})
@@ -250,6 +260,28 @@ func (thisRef *tenantsPage) edit() {
 		})
 	})
 	widgets.ShowForm(thisRef.t.app, "Tenant "+tenant.Slug, form)
+}
+
+// assign hands the selected tenant DIDs and desk phones' MACs, or takes
+// them back: what its admins may route and provision.
+func (thisRef *tenantsPage) assign() {
+	row := thisRef.table.Selected()
+	if row < 0 || row >= len(thisRef.tenants) {
+		return
+	}
+	tenant := thisRef.tenants[row]
+	form := widgets.NewForm()
+	form.AddField("has", "Assigned", widgets.NewReadOnlyField(link.Assigned(thisRef.assignments, tenant.ID)))
+	form.AddField("did", "Assign DIDs", widgets.NewTextField("+12125550100..199, +13105550000"))
+	form.AddField("mac", "Assign MACs", widgets.NewTextField("0004f2aabbcc")).Help("the desk phones shipped to it")
+	form.AddField("undid", "Take back DIDs", widgets.NewTextField(""))
+	form.AddField("unmac", "Take back MACs", widgets.NewTextField("")).Help("each must be let go of first: no DID or phone of the tenant's on it")
+	form.OnSubmit(func(values map[string]any) {
+		thisRef.t.call(func(ctx context.Context) error {
+			return link.Assign(ctx, thisRef.t.pbx.Tenants, tenant.ID, values["did"].(string), values["mac"].(string), values["undid"].(string), values["unmac"].(string))
+		})
+	})
+	widgets.ShowForm(thisRef.t.app, "Numbers and phones of "+tenant.Slug, form)
 }
 
 func (thisRef *tenantsPage) remove() {
