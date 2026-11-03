@@ -262,3 +262,22 @@ written now, apart from SIP:
 - **Trace is the engine** with simulated channels, dialer and clock:
   what a trace says is what a call does, by construction. The same steps
   observed on real calls become the call event log (CEL).
+
+## Progress (2026-11-03, night)
+
+Against D12's build plan:
+
+| Step | State |
+| --- | --- |
+| 1. Foundations | done: pbxd, store (SQLite, migrations), tenants, users, four roles, sessions, audit log, pbxapi over goframework's protocol, pbxctl |
+| 2. SIP core | goframework.io's networking-sip (P13): designed in its telephony.md, wave 1; pbxd's side ready: tenants by SIP domain, credentials, the location service, the guard |
+| 3. Media core | goframework.io's networking-rtp, codecs-audio-g711, audio-dsp (P13), wave 1 |
+| 4. First calls | the call engine (P14) runs calls against legs; waits for SIP legs |
+| 5. Outside world and call flow | the configuration: done (every object kind, Check, Trace, HTTP lookup service); trunks' registration waits for SIP |
+| 6. TUI | done, without the softphone (needs SIP, RTP, system-audio) |
+| 7. WUI | done, without the browser phone (needs WebRTC) |
+| 8. GUI | done, without the softphone |
+| 9. Breadth | call records (CDR/CEL) done; the rest waits for calls |
+
+Waiting for the owner: P13 (SIP and media in goframework.io, not here)
+and P14 (the call engine; Trace as the engine).
