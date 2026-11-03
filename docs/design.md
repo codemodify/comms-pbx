@@ -160,9 +160,10 @@ The PBX itself, one Go module (office-calculator's layout) built with a
 - `internal/...`: store, auth, engine, nodes, registrar, trunks, media
   server, voicemail, cdr, provisioning.
 
-**Exception to D2:** the database. Writing our own SQLite is out of
-scope. Until goframework.io has gap #8, the store uses
-`modernc.org/sqlite` (pure Go) behind our own small interface.
+**Exception to D2:** the database engine. Writing our own SQLite is out
+of scope: the store uses goframework.io's data-sql (gap #8, fixed) with
+`modernc.org/sqlite` (pure Go) as its driver, which data-sql leaves to the
+program.
 
 ### D11. Codec order
 

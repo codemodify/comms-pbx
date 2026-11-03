@@ -2,10 +2,10 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"time"
 
 	"github.com/codemodify/comms-pbx/pbxapi"
+	datasql "goframework.io/data-sql"
 )
 
 // AddCall keeps a finished call and its events.
@@ -16,7 +16,7 @@ func (thisRef *Store) AddCall(ctx context.Context, c pbxapi.CallRecord) error {
 		}
 		return millis(t)
 	}
-	return thisRef.tx(ctx, func(tx *sql.Tx) error {
+	return thisRef.tx(ctx, func(ctx context.Context, tx *datasql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO calls (id, tenant_id, direction, from_number, to_number, extension_id, answered_by,
 			started, answered, ended, end_how, end_detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			c.ID, c.TenantID, c.Direction, c.From, c.To, c.ExtensionID, c.AnsweredBy, millis(c.Started), optional(c.Answered), optional(c.Ended), c.End, c.Detail)

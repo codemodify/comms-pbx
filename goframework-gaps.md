@@ -27,7 +27,7 @@ at 6855516:
   **designed** in telephony.md and media.md (every point of "What pbxd
   needs" below mapped, the policy left to pbxd), nothing built yet.
   Wave 1 is pbxd's first calls: the SIP core, SDP, RTP, G.711, audio-dsp.
-- #8: `data-sql` being built (dialects and errors so far, no Open yet).
+- #8: fixed by `data-sql`, adopted (see Fixed).
 - #9: the `auth-*` family designed in auth.md.
 - #10: SMTP and schedules: dispatched (SMTP after checking comms-mail's
   port), not designed yet.
@@ -122,14 +122,6 @@ Audio on macOS, WASAPI on Windows, sndio on OpenBSD.
 Would fix it: `system-audio` (spec + per-OS sources like system-process-*):
 list devices, open duplex streams with a callback per frame, device
 change events; echo cancellation can come later.
-
-### 8. No database module for an application's own data
-
-Same as comms-chat-team's gap #2 (still open at bb17675). comms-pbx keeps
-its whole configuration (extensions, trunks, routes, the call-flow
-graph), CDRs and voicemail index in SQLite, so the daemon has one source
-of truth applied live. Until then: `modernc.org/sqlite` with our own
-migrations.
 
 ### 9. No authentication building blocks
 
@@ -334,4 +326,6 @@ here is pbxd's policy.
 
 ## Fixed
 
-None yet.
+| # | Gap | Fixed by | Checked in comms-pbx |
+| --- | --- | --- | --- |
+| 8 | No database module for an application's own data (as comms-chat-team's #2) | data-sql (built 2026-11-03) | internal/store opens SQLite through `datasql.Open`, its schema in embedded migrations (`ReadMigrations`, `Migrate`), a database made before adopted from its user_version (`Baseline`), every change in `Update` (retried, one writer, readers beside it), errors told apart by `KindOf`; its tests, the service's under -race, and a pbxd reopening the night's database |

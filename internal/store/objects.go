@@ -13,6 +13,7 @@ import (
 
 	"github.com/codemodify/comms-pbx/internal/model"
 	"github.com/codemodify/comms-pbx/pbxapi"
+	datasql "goframework.io/data-sql"
 )
 
 var objectID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -113,7 +114,7 @@ func (thisRef *Store) PutObjects(ctx context.Context, puts []Put) ([]pbxapi.Obje
 		o.Updated = now
 		kept[i] = o
 	}
-	err := thisRef.tx(ctx, func(tx *sql.Tx) error {
+	err := thisRef.tx(ctx, func(ctx context.Context, tx *datasql.Tx) error {
 		for i := range kept {
 			o := &kept[i]
 			var tenantID, kind string
@@ -204,7 +205,7 @@ func (thisRef *Store) PutObjects(ctx context.Context, puts []Put) ([]pbxapi.Obje
 
 // DeleteObject removes an object nothing else points at.
 func (thisRef *Store) DeleteObject(ctx context.Context, id string) error {
-	return thisRef.tx(ctx, func(tx *sql.Tx) error {
+	return thisRef.tx(ctx, func(ctx context.Context, tx *datasql.Tx) error {
 		var users int
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM refs WHERE to_id = ? AND from_id != ?", id, id).Scan(&users); err != nil {
 			return err
