@@ -206,7 +206,14 @@ audio, SIPp-style) grows with every milestone and runs in CI.
 
 ## Open
 
-None.
+- **DIDs and phones' MACs across tenants** (from the night's review): a
+  number or a MAC is claimed install-wide by whichever tenant adds it
+  first, so one tenant can take another's before it does. Proposed:
+  providers assign DIDs (and the MACs of the phones they ship) to
+  tenants; tenant admins route only what was assigned to them.
+- **Concurrent edits**: an object put back after another's change made
+  meanwhile overwrites it. Proposed: objects carry their `updated` time,
+  and a put naming an older one is refused (optimistic concurrency).
 
 ## Pinned
 

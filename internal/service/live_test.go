@@ -40,6 +40,14 @@ func TestDirectoryFollowsTheConfiguration(t *testing.T) {
 	if registrations := must(local.live.Registrations(ctx, acme.ID)); len(registrations) != 1 || registrations[0].Source != "10.0.0.2:5060" {
 		t.Fatalf("registrations %+v", registrations)
 	}
+	// moved to another extension, the phone's registration ends
+	other := must(local.config.Put(ctx, pbxapi.Object{TenantID: acme.ID, Kind: pbxapi.KindExtension, Name: "Bob", Number: "202", Extension: &pbxapi.Extension{}}))
+	phone = must(local.config.Get(ctx, phone.ID))
+	phone.Device.ExtensionID = other.ID
+	must(local.config.Put(ctx, phone))
+	if len(telephony.Location.Device(phone.ID)) != 0 {
+		t.Fatal("a phone moved to another extension stays registered to the first")
+	}
 	if err := local.config.Delete(ctx, phone.ID); err != nil {
 		t.Fatal(err)
 	}

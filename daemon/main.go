@@ -117,6 +117,13 @@ func main() {
 	if len(settings.Listen) == 0 {
 		settings.Listen = []string{SocketAddress(places.Runtime)}
 	}
+	for _, address := range settings.Listen {
+		// a Unix socket's clients are the machine's administrator: only a
+		// socket with a file, whose permissions keep others out, may be one
+		if strings.HasPrefix(address, "unix://@") {
+			fail(fmt.Errorf("listen %s: an abstract socket has no permissions, so anyone on this machine would be its administrator: use a socket with a file", address))
+		}
+	}
 	if settings.Database == "" {
 		settings.Database = filepath.Join(places.Data, "pbx.db")
 	}

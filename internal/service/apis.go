@@ -29,13 +29,12 @@ func (thisRef authAPI) SignIn(ctx context.Context, in pbxapi.SignInInput) (pbxap
 		}
 	}
 	keys := []string{"login:" + username + "@" + slug, "address:" + address}
-	if !thisRef.throttle.allowed(keys, thisRef.now()) {
+	// the attempt counts as a failure from the start, so that attempts made
+	// at once cannot all pass before any failed
+	if !thisRef.throttle.begin(keys, thisRef.now()) {
 		return pbxapi.SignedIn{}, pbxapi.ErrTooManyTries
 	}
-	fail := func() (pbxapi.SignedIn, error) {
-		thisRef.throttle.failed(keys, thisRef.now())
-		return pbxapi.SignedIn{}, pbxapi.ErrBadCredentials
-	}
+	fail := func() (pbxapi.SignedIn, error) { return pbxapi.SignedIn{}, pbxapi.ErrBadCredentials }
 	tenantID := ""
 	var tenant pbxapi.Tenant
 	if slug != "" {
@@ -121,6 +120,10 @@ func (thisRef authAPI) ChangePassword(ctx context.Context, in pbxapi.ChangePassw
 	if p.local {
 		return fmt.Errorf("%w: the local administrator has no password", pbxapi.ErrInvalid)
 	}
+	keys := []string{"password:" + p.user.ID}
+	if !thisRef.throttle.begin(keys, thisRef.now()) {
+		return pbxapi.ErrTooManyTries
+	}
 	_, hash, err := thisRef.store.Login(ctx, p.tenantID, p.user.Username)
 	if err != nil {
 		return err
@@ -128,6 +131,7 @@ func (thisRef authAPI) ChangePassword(ctx context.Context, in pbxapi.ChangePassw
 	if ok, _ := auth.Verify(in.Old, hash); !ok {
 		return pbxapi.ErrBadCredentials
 	}
+	thisRef.throttle.succeeded(keys)
 	if err := auth.CheckPassword(in.New); err != nil {
 		return fmt.Errorf("%w: %v", pbxapi.ErrInvalid, err)
 	}
@@ -159,8 +163,12 @@ func (thisRef *Service) endSessionsBut(ctx context.Context, userID, keep string)
 type systemAPI struct{ *Service }
 
 func (thisRef systemAPI) Info(ctx context.Context) (pbxapi.SystemInfo, error) {
-	if _, err := thisRef.caller(ctx); err != nil {
+	p, err := thisRef.caller(ctx)
+	if err != nil {
 		return pbxapi.SystemInfo{}, err
+	}
+	if !p.provider() { // the install's size is the provider's to know
+		return pbxapi.SystemInfo{Version: thisRef.version, API: pbxapi.Version, Started: thisRef.started}, nil
 	}
 	tenants, users, err := thisRef.store.Counts(ctx)
 	if err != nil {
@@ -266,6 +274,9 @@ func (thisRef tenantsAPI) Delete(ctx context.Context, id string) error {
 	}
 	if thisRef.telephony.Directory != nil {
 		thisRef.telephony.Directory.Forget(id)
+	}
+	if thisRef.telephony.Location != nil {
+		thisRef.telephony.Location.UnregisterTenant(id)
 	}
 	go thisRef.closeEnded(context.WithoutCancel(ctx))
 	return nil
@@ -464,7 +475,9 @@ const (
 
 func newThrottle() *throttle { return &throttle{keys: map[string]*failures{}} }
 
-func (thisRef *throttle) allowed(keys []string, now time.Time) bool {
+// begin counts an attempt for keys, as a failure until it succeeds, and
+// says whether it may go on: none of the keys at its limit.
+func (thisRef *throttle) begin(keys []string, now time.Time) bool {
 	thisRef.mutex.Lock()
 	defer thisRef.mutex.Unlock()
 	for _, key := range keys {
@@ -476,12 +489,6 @@ func (thisRef *throttle) allowed(keys []string, now time.Time) bool {
 			}
 		}
 	}
-	return true
-}
-
-func (thisRef *throttle) failed(keys []string, now time.Time) {
-	thisRef.mutex.Lock()
-	defer thisRef.mutex.Unlock()
 	if len(thisRef.keys) > 100_000 { // a flood of addresses: start over rather than grow
 		thisRef.keys = map[string]*failures{}
 	}
@@ -492,10 +499,18 @@ func (thisRef *throttle) failed(keys []string, now time.Time) {
 			thisRef.keys[key] = &failures{count: 1, first: now}
 		}
 	}
+	return true
 }
 
+// succeeded forgets the first key's failures (the login's) and takes the
+// attempt back from the others' (the address's).
 func (thisRef *throttle) succeeded(keys []string) {
 	thisRef.mutex.Lock()
 	defer thisRef.mutex.Unlock()
-	delete(thisRef.keys, keys[0]) // the login's; the address keeps its count
+	delete(thisRef.keys, keys[0])
+	for _, key := range keys[1:] {
+		if f := thisRef.keys[key]; f != nil && f.count > 0 {
+			f.count--
+		}
+	}
 }

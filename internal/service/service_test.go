@@ -196,9 +196,11 @@ func TestAccessAcrossTenants(t *testing.T) {
 	if len(entries) == 0 || entries[0].Actor != "alice@acme" || entries[0].Action != "user.update" {
 		t.Fatalf("acme's audit %+v", entries)
 	}
-	info := must(alice.system.Info(ctx))
-	if info.Tenants != 2 || info.Users != 3 || info.API != pbxapi.Version {
-		t.Fatalf("Info = %+v", info)
+	if info := must(alice.system.Info(ctx)); info.Tenants != 0 || info.Users != 0 || info.API != pbxapi.Version {
+		t.Fatalf("an admin's Info = %+v: the install's size is the provider's", info)
+	}
+	if info := must(local.system.Info(ctx)); info.Tenants != 2 || info.Users != 3 {
+		t.Fatalf("the provider's Info = %+v", info)
 	}
 
 	// bob, a user, reads nobody
@@ -302,4 +304,28 @@ func TestSignInThrottled(t *testing.T) {
 	}
 	_, err := anonymous.auth.SignIn(ctx, pbxapi.SignInInput{Login: "root", Password: password})
 	wantErr(t, "the right password after ten wrong ones", err, pbxapi.ErrTooManyTries)
+}
+
+func TestSignInsAtOnceAreThrottled(t *testing.T) {
+	ctx := context.Background()
+	pbx := start(t)
+	local := must(connect(t, pbx.socket, ""))
+	must(local.users.Create(ctx, pbxapi.UserInput{Username: "root", Role: pbxapi.RoleProvider, Password: password}))
+	anonymous := must(connect(t, pbx.network, ""))
+	results := make(chan error, 40)
+	for range 40 {
+		go func() {
+			_, err := anonymous.auth.SignIn(ctx, pbxapi.SignInInput{Login: "root", Password: "wrong password!"})
+			results <- err
+		}()
+	}
+	wrong := 0
+	for range 40 {
+		if errors.Is(<-results, pbxapi.ErrBadCredentials) {
+			wrong++
+		}
+	}
+	if wrong > 10 {
+		t.Fatalf("%d passwords tried at once, at most 10", wrong)
+	}
 }

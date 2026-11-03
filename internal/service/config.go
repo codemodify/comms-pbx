@@ -27,13 +27,22 @@ func (thisRef configAPI) mine(ctx context.Context, p principal) (map[string]bool
 		return nil, err
 	}
 	owned := map[string]bool{}
+	shared := map[string]bool{} // voicemail boxes of others' extensions too
 	for _, o := range objects {
-		if o.Kind == pbxapi.KindExtension && o.Extension.UserID == p.user.ID {
+		if o.Kind != pbxapi.KindExtension {
+			continue
+		}
+		if o.Extension.UserID == p.user.ID {
 			owned[o.ID] = true
 			if o.Extension.VoicemailID != "" {
 				owned[o.Extension.VoicemailID] = true
 			}
+		} else if o.Extension.VoicemailID != "" {
+			shared[o.Extension.VoicemailID] = true
 		}
+	}
+	for box := range shared {
+		delete(owned, box) // a shared box is the admin's to change
 	}
 	for _, o := range objects {
 		if o.Kind == pbxapi.KindDevice && owned[o.Device.ExtensionID] {
@@ -157,6 +166,9 @@ func (thisRef configAPI) PutMany(ctx context.Context, in []pbxapi.Object) ([]pbx
 	}
 	puts := make([]store.Put, len(in))
 	ops := make([]string, len(in))
+	// devices whose registrations end: disabled, moved to another
+	// extension, or given another secret or username
+	var unregister []string
 	for i, o := range in {
 		if o.TenantID == "" {
 			o.TenantID = p.tenantID
@@ -182,8 +194,12 @@ func (thisRef configAPI) PutMany(ctx context.Context, in []pbxapi.Object) ([]pbx
 			}
 		}
 		ops[i] = "updated"
-		if _, err := thisRef.store.Object(ctx, o.ID); o.ID == "" || errors.Is(err, pbxapi.ErrNotFound) {
+		old, err := thisRef.store.Object(ctx, o.ID)
+		if o.ID == "" || errors.Is(err, pbxapi.ErrNotFound) {
 			ops[i] = "created"
+		} else if err == nil && old.Kind == pbxapi.KindDevice && o.Device != nil && (o.Disabled ||
+			old.Device.ExtensionID != o.Device.ExtensionID || old.Device.Secret != o.Device.Secret || old.Device.Username != o.Device.Username) {
+			unregister = append(unregister, o.ID)
 		}
 		puts[i] = store.Put{Object: o, Claims: model.Claims(o), Refs: model.Refs(o)}
 	}
@@ -200,6 +216,11 @@ func (thisRef configAPI) PutMany(ctx context.Context, in []pbxapi.Object) ([]pbx
 	for tenantID := range reload {
 		if err := thisRef.reloadDirectory(ctx, tenantID); err != nil {
 			return nil, err
+		}
+	}
+	if thisRef.telephony.Location != nil {
+		for _, id := range unregister {
+			thisRef.telephony.Location.Unregister(id)
 		}
 	}
 	for i, o := range kept {

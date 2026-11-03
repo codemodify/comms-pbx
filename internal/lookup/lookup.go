@@ -61,10 +61,25 @@ func New(allowPrivate bool) *HTTP {
 	return &HTTP{client: httpclient.Client(httpclient.Base(base), httpclient.Timeout(30*time.Second))}
 }
 
+// special are networks that are not the internet, beyond what netip's
+// predicates know: carrier-grade NAT, IETF protocol assignments,
+// benchmarking, and IPv6's ways back into IPv4 (NAT64, 6to4).
+var special = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("64:ff9b::/96"), netip.MustParsePrefix("64:ff9b:1::/48"), netip.MustParsePrefix("2002::/16"),
+}
+
 func inside(ip netip.Addr) bool {
 	ip = ip.Unmap()
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsUnspecified() || ip.IsMulticast() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip)
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return true
+	}
+	for _, p := range special {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // Question is what a lookup sends.

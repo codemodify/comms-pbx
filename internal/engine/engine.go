@@ -128,6 +128,10 @@ type run struct {
 	call   Call
 	ended  bool
 	visits map[string]int
+	// forwarder is the extension whose forward the call follows: a forward
+	// out dials under its class of service, so a user's own forward cannot
+	// reach what their class of service forbids.
+	forwarder *pbxapi.Object
 }
 
 func (thisRef *Engine) start(ctx context.Context, leg Channel, call Call) *run {
@@ -234,9 +238,10 @@ func (thisRef *run) follow(d pbxapi.Destination) {
 				d = pbxapi.Destination{Kind: target.Kind, ID: target.ID}
 				continue
 			}
-			thisRef.dialOut(d.Number, nil)
+			thisRef.dialOut(d.Number, thisRef.forwarder)
 			return
 		}
+		thisRef.forwarder = nil
 		o, ok := thisRef.e.Graph.ByID[d.ID]
 		if !ok {
 			thisRef.end("error", "%s %s is not there", d.Kind, d.ID)
@@ -356,17 +361,21 @@ func (thisRef *run) extension(o pbxapi.Object) (pbxapi.Destination, bool) {
 		}
 		return voicemail
 	}
+	forward := func(number string) pbxapi.Destination {
+		thisRef.forwarder = &o
+		return pbxapi.Destination{Kind: pbxapi.DestExternal, Number: number}
+	}
 	busy := func() pbxapi.Destination {
 		if e.ForwardBusy != "" {
 			thisRef.step(o, o.Kind, "busy: forwarded to %s", e.ForwardBusy)
-			return pbxapi.Destination{Kind: pbxapi.DestExternal, Number: e.ForwardBusy}
+			return forward(e.ForwardBusy)
 		}
 		return or(e.OnBusy)
 	}
 	switch {
 	case e.ForwardAlways != "":
 		thisRef.step(o, o.Kind, "%s forwards every call to %s", o.Number, e.ForwardAlways)
-		return pbxapi.Destination{Kind: pbxapi.DestExternal, Number: e.ForwardAlways}, false
+		return forward(e.ForwardAlways), false
 	case e.DND:
 		thisRef.step(o, o.Kind, "%s is on do not disturb: as busy", o.Number)
 		return busy(), false
@@ -388,7 +397,7 @@ func (thisRef *run) extension(o pbxapi.Object) (pbxapi.Destination, bool) {
 	thisRef.step(o, o.Kind, "rings %s for %ds", o.Number, e.RingSeconds)
 	if e.ForwardNoAnswer != "" {
 		thisRef.step(o, o.Kind, "no answer: forwarded to %s", e.ForwardNoAnswer)
-		return pbxapi.Destination{Kind: pbxapi.DestExternal, Number: e.ForwardNoAnswer}, false
+		return forward(e.ForwardNoAnswer), false
 	}
 	thisRef.step(o, o.Kind, "no answer")
 	return or(e.OnNoAnswer), false

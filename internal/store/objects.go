@@ -161,8 +161,14 @@ func (thisRef *Store) PutObjects(ctx context.Context, puts []Put) ([]pbxapi.Obje
 			for _, claim := range put.Claims {
 				if _, err := tx.ExecContext(ctx, "INSERT INTO claims (scope, key, object_id) VALUES (?, ?, ?)", claim.Scope, claim.Key, o.ID); err != nil {
 					if errors.Is(translate(err), pbxapi.ErrExists) {
-						var holder string
-						tx.QueryRowContext(ctx, "SELECT o.kind || ' ' || quote(o.name) FROM claims c JOIN objects o ON o.id = c.object_id WHERE c.scope = ? AND c.key = ?", claim.Scope, claim.Key).Scan(&holder)
+						// the holder is named only within the tenant: another
+						// tenant's objects are none of its business
+						var holder, tenantID string
+						tx.QueryRowContext(ctx, "SELECT o.kind || ' ' || quote(o.name), o.tenant_id FROM claims c JOIN objects o ON o.id = c.object_id WHERE c.scope = ? AND c.key = ?",
+							claim.Scope, claim.Key).Scan(&holder, &tenantID)
+						if tenantID != o.TenantID {
+							return fmt.Errorf("%w: %s %q: %s is taken", pbxapi.ErrExists, o.Kind, o.Name, claim.What)
+						}
 						return fmt.Errorf("%w: %s %q: %s is %s's", pbxapi.ErrExists, o.Kind, o.Name, claim.What, holder)
 					}
 					return err

@@ -42,6 +42,9 @@ func (thisRef *Service) reloadDirectory(ctx context.Context, tenantID string) er
 	tenant, err := thisRef.store.Tenant(ctx, tenantID)
 	if err != nil || tenant.Disabled {
 		thisRef.telephony.Directory.Forget(tenantID)
+		if thisRef.telephony.Location != nil {
+			thisRef.telephony.Location.UnregisterTenant(tenantID)
+		}
 		return nil
 	}
 	devices, err := thisRef.store.Objects(ctx, tenantID, pbxapi.KindDevice)

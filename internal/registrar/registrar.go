@@ -199,6 +199,16 @@ func (thisRef *Location) Unregister(deviceID string) {
 	delete(thisRef.byDevice, deviceID)
 }
 
+// UnregisterTenant removes every binding of a tenant's devices (a tenant
+// disabled or deleted).
+func (thisRef *Location) UnregisterTenant(tenantID string) {
+	thisRef.mutex.Lock()
+	defer thisRef.mutex.Unlock()
+	for device, bindings := range thisRef.byDevice {
+		thisRef.store(device, slices.DeleteFunc(bindings, func(b Binding) bool { return b.TenantID == tenantID }))
+	}
+}
+
 // FlowClosed removes the bindings reached over flow: their connection is
 // gone, and a phone behind NAT cannot be reached otherwise.
 func (thisRef *Location) FlowClosed(flow string) {

@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/codemodify/comms-pbx/pbxapi"
@@ -57,6 +58,17 @@ func TestConfigRoles(t *testing.T) {
 		if problem.Severity == "error" {
 			t.Fatalf("problem %+v", problem)
 		}
+	}
+
+	// another tenant's number is taken, and whose it is stays unsaid
+	must(local.config.Put(ctx, pbxapi.Object{TenantID: globex.ID, Kind: pbxapi.KindTrunk, Name: "Globex carrier", ID: "globex-trunk",
+		Trunk: &pbxapi.Trunk{Mode: pbxapi.TrunkIP, Host: "sip.example.com"}}))
+	must(local.config.Put(ctx, pbxapi.Object{TenantID: globex.ID, Kind: pbxapi.KindDID, Name: "Globex secret line", Number: "+12125550100", DID: &pbxapi.DID{TrunkID: "globex-trunk"}}))
+	must(alice.config.Put(ctx, pbxapi.Object{Kind: pbxapi.KindTrunk, Name: "Acme carrier", ID: "acme-trunk", Trunk: &pbxapi.Trunk{Mode: pbxapi.TrunkIP, Host: "sip.example.com"}}))
+	_, err = alice.config.Put(ctx, pbxapi.Object{Kind: pbxapi.KindDID, Name: "x", Number: "+12125550100", DID: &pbxapi.DID{TrunkID: "acme-trunk"}})
+	wantErr(t, "another tenant's DID", err, pbxapi.ErrExists)
+	if strings.Contains(err.Error(), "Globex") {
+		t.Fatalf("the error names globex's object: %v", err)
 	}
 
 	// olga reads, without secrets, and changes nothing

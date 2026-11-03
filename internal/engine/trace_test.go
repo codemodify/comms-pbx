@@ -78,6 +78,22 @@ func inOrder(got, want []string) bool {
 	return i == len(want)
 }
 
+func TestForwardKeepsTheClassOfService(t *testing.T) {
+	g := model.NewGraph(modeltest.Office())
+	bob := g.ByID["bob"] // domestic only
+	bob.Extension.ForwardAlways = "9011493012345"
+	for _, in := range []pbxapi.TraceInput{{ExtensionID: "bob", To: "202"}, {ExtensionID: "alice", To: "202"}} {
+		trace := Trace(g, in)
+		if trace.End != "error" || !strings.Contains(trace.Steps[len(trace.Steps)-1].Detail, "does not allow international") {
+			t.Fatalf("bob's forward abroad from %s: %s %+v", in.ExtensionID, trace.End, trace.Steps)
+		}
+	}
+	bob.Extension.ForwardAlways = "92125550142" // national: allowed
+	if trace := Trace(g, pbxapi.TraceInput{ExtensionID: "alice", To: "202"}); trace.End != "external" {
+		t.Fatalf("bob's national forward: %s", trace.End)
+	}
+}
+
 func TestTraceForwardAndDND(t *testing.T) {
 	g := model.NewGraph(modeltest.Office())
 	alice := g.ByID["alice"]
