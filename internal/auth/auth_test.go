@@ -1,46 +1,31 @@
 package auth
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
 
 func TestHashVerify(t *testing.T) {
-	encoded, err := Hash("correct horse battery")
+	ctx := context.Background()
+	encoded, err := Hash(ctx, "correct horse battery")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(encoded, "pbkdf2-sha256$600000$") {
+	if !strings.HasPrefix(encoded, "$argon2id$") {
 		t.Fatalf("hash %q", encoded)
 	}
-	if ok, rehash := Verify("correct horse battery", encoded); !ok || rehash {
+	if ok, rehash := Verify(ctx, "correct horse battery", encoded); !ok || rehash {
 		t.Fatalf("Verify = %v, %v", ok, rehash)
 	}
-	if ok, _ := Verify("wrong horse battery", encoded); ok {
+	if ok, _ := Verify(ctx, "wrong horse battery", encoded); ok {
 		t.Fatal("a wrong password verified")
 	}
-	again, _ := Hash("correct horse battery")
-	if again == encoded {
-		t.Fatal("two hashes of one password share a salt")
+	// pbxd's PBKDF2 hashes from before auth-password are not read
+	if ok, _ := Verify(ctx, "correct horse battery", "pbkdf2-sha256$1000$AAAAAAAAAAAAAAAAAAAAAA$AA"); ok {
+		t.Fatal("an old hash verified")
 	}
-}
-
-func TestVerifyOldParametersAsksRehash(t *testing.T) {
-	old, err := hash("correct horse battery", make([]byte, saltLen), 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, rehash := Verify("correct horse battery", old); !ok || !rehash {
-		t.Fatalf("Verify = %v, %v; want true, true", ok, rehash)
-	}
-}
-
-func TestVerifyMalformed(t *testing.T) {
-	for _, encoded := range []string{"", "x", "pbkdf2-sha256$0$AA$AA", "bcrypt$1$AA$AA", "pbkdf2-sha256$10$!!$AA"} {
-		if ok, _ := Verify("p", encoded); ok {
-			t.Errorf("Verify(%q) = true", encoded)
-		}
-	}
+	Waste(ctx, "correct horse battery")
 }
 
 func TestCheckPassword(t *testing.T) {
@@ -52,6 +37,9 @@ func TestCheckPassword(t *testing.T) {
 	}
 	if CheckPassword(strings.Repeat("a", 257)) == nil {
 		t.Error("257 characters passed")
+	}
+	if _, err := Hash(context.Background(), strings.Repeat("😀", MaxPassword)); err != nil {
+		t.Errorf("the longest password, in 4-byte characters: %v", err)
 	}
 }
 

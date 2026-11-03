@@ -1,30 +1,19 @@
-// Package auth hashes passwords and makes session tokens, until
-// goframework.io has authentication building blocks (goframework-gaps.md
-// #9). Passwords are PBKDF2-HMAC-SHA256 from the standard library, at
-// OWASP's 600 000 iterations, the parameters kept in the hash so that they
-// can rise later; tokens are 256 random bits, kept by pbxd only as their
-// SHA-256.
+// Package auth is pbxd's side of signing in: its password rule, its
+// session tokens (256 random bits, kept by pbxd only as their SHA-256), and
+// goframework.io's auth-password hashing the passwords (Argon2id at RFC
+// 9106's 64 MiB and 3 passes, NFC-normalized, rehashed when the policy
+// rises).
 package auth
 
 import (
-	"crypto/pbkdf2"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
-	"strconv"
-	"strings"
 	"unicode/utf8"
-)
 
-// Iterations is PBKDF2's count for new hashes.
-const Iterations = 600_000
-
-const (
-	scheme  = "pbkdf2-sha256"
-	saltLen = 16
-	keyLen  = 32
+	password "goframework.io/auth-password"
 )
 
 // MinPassword and MaxPassword bound a password's length, in characters.
@@ -36,60 +25,38 @@ const (
 // ErrWeakPassword is a password too short or too long.
 var ErrWeakPassword = fmt.Errorf("a password has %d to %d characters", MinPassword, MaxPassword)
 
-var b64 = base64.RawStdEncoding
-
-// CheckPassword says whether password may be set.
-func CheckPassword(password string) error {
-	if n := utf8.RuneCountInString(password); n < MinPassword || n > MaxPassword {
+// CheckPassword says whether a password may be set.
+func CheckPassword(text string) error {
+	if n := utf8.RuneCountInString(text); n < MinPassword || n > MaxPassword {
 		return ErrWeakPassword
 	}
 	return nil
 }
 
-// Hash returns password's hash: "pbkdf2-sha256$<iterations>$<salt>$<key>".
-func Hash(password string) (string, error) {
-	salt := make([]byte, saltLen)
-	rand.Read(salt)
-	return hash(password, salt, Iterations)
-}
-
-func hash(password string, salt []byte, iterations int) (string, error) {
-	key, err := pbkdf2.Key(sha256.New, password, salt, iterations, keyLen)
+// hasher is the defaults' (RFC 9106's second option; four hashes at once,
+// 256 MiB, the rest waiting), with room for MaxPassword's characters.
+var hasher = func() *password.Hasher {
+	h, err := password.New(password.Policy{MaxLength: 4 * MaxPassword})
 	if err != nil {
-		return "", err
+		panic(err)
 	}
-	return fmt.Sprintf("%s$%d$%s$%s", scheme, iterations, b64.EncodeToString(salt), b64.EncodeToString(key)), nil
+	return h
+}()
+
+// Hash is a password's hash, a PHC string.
+func Hash(ctx context.Context, text string) (string, error) { return hasher.Hash(ctx, text) }
+
+// Verify says whether text is stored's password, and whether stored should
+// be hashed again under today's policy. A hash it does not read (one of
+// pbxd's PBKDF2 hashes from before) never matches.
+func Verify(ctx context.Context, text, stored string) (ok, rehash bool) {
+	ok, rehash, err := hasher.Verify(ctx, text, stored)
+	return ok && err == nil, rehash
 }
 
-// Verify says whether password matches encoded, and whether encoded should
-// be hashed again because its parameters are older than today's.
-func Verify(password, encoded string) (ok, rehash bool) {
-	parts := strings.Split(encoded, "$")
-	if len(parts) != 4 || parts[0] != scheme {
-		return false, false
-	}
-	iterations, err := strconv.Atoi(parts[1])
-	if err != nil || iterations < 1 {
-		return false, false
-	}
-	salt, err1 := b64.DecodeString(parts[2])
-	want, err2 := b64.DecodeString(parts[3])
-	if err1 != nil || err2 != nil {
-		return false, false
-	}
-	got, err := pbkdf2.Key(sha256.New, password, salt, iterations, len(want))
-	if err != nil || subtle.ConstantTimeCompare(got, want) != 1 {
-		return false, false
-	}
-	return true, iterations < Iterations
-}
-
-// dummy is a hash Verify runs against when there is no user, so that an
-// unknown login takes as long as a wrong password.
-var dummy, _ = hash("not a password", make([]byte, saltLen), Iterations)
-
-// Waste spends a Verify's time.
-func Waste(password string) { Verify(password, dummy) }
+// Waste spends a Verify's time, for a login that has no user: an unknown
+// name takes as long as a wrong password.
+func Waste(ctx context.Context, text string) { hasher.VerifyMissing(ctx, text) }
 
 // NewToken returns a session token to give out and its digest to keep.
 func NewToken() (token, digest string) {

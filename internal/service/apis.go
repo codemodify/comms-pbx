@@ -41,23 +41,23 @@ func (thisRef authAPI) SignIn(ctx context.Context, in pbxapi.SignInInput) (pbxap
 	if slug != "" {
 		var err error
 		if tenant, err = thisRef.store.TenantBySlug(ctx, slug); err != nil || tenant.Disabled {
-			auth.Waste(in.Password)
+			auth.Waste(ctx, in.Password)
 			return fail()
 		}
 		tenantID = tenant.ID
 	}
 	user, hash, err := thisRef.store.Login(ctx, tenantID, username)
 	if err != nil {
-		auth.Waste(in.Password)
+		auth.Waste(ctx, in.Password)
 		return fail()
 	}
-	ok, rehash := auth.Verify(in.Password, hash)
+	ok, rehash := auth.Verify(ctx, in.Password, hash)
 	if !ok || user.Disabled {
 		return fail()
 	}
 	thisRef.throttle.succeeded(keys)
 	if rehash {
-		if hash, err := auth.Hash(in.Password); err == nil {
+		if hash, err := auth.Hash(ctx, in.Password); err == nil {
 			thisRef.store.SetPassword(ctx, user.ID, hash)
 		}
 	}
@@ -129,14 +129,14 @@ func (thisRef authAPI) ChangePassword(ctx context.Context, in pbxapi.ChangePassw
 	if err != nil {
 		return err
 	}
-	if ok, _ := auth.Verify(in.Old, hash); !ok {
+	if ok, _ := auth.Verify(ctx, in.Old, hash); !ok {
 		return pbxapi.ErrBadCredentials
 	}
 	thisRef.throttle.succeeded(keys)
 	if err := auth.CheckPassword(in.New); err != nil {
 		return fmt.Errorf("%w: %v", pbxapi.ErrInvalid, err)
 	}
-	if hash, err = auth.Hash(in.New); err != nil {
+	if hash, err = auth.Hash(ctx, in.New); err != nil {
 		return err
 	}
 	if err := thisRef.store.SetPassword(ctx, p.user.ID, hash); err != nil {
@@ -319,7 +319,7 @@ func (thisRef usersAPI) Create(ctx context.Context, in pbxapi.UserInput) (pbxapi
 	if err := auth.CheckPassword(in.Password); err != nil {
 		return pbxapi.User{}, fmt.Errorf("%w: %v", pbxapi.ErrInvalid, err)
 	}
-	hash, err := auth.Hash(in.Password)
+	hash, err := auth.Hash(ctx, in.Password)
 	if err != nil {
 		return pbxapi.User{}, err
 	}
@@ -395,7 +395,7 @@ func (thisRef usersAPI) SetPassword(ctx context.Context, in pbxapi.PasswordInput
 	if err := auth.CheckPassword(in.Password); err != nil {
 		return fmt.Errorf("%w: %v", pbxapi.ErrInvalid, err)
 	}
-	hash, err := auth.Hash(in.Password)
+	hash, err := auth.Hash(ctx, in.Password)
 	if err != nil {
 		return err
 	}
