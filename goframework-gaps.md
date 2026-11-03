@@ -137,6 +137,28 @@ UIs, and OIDC sign-in later. (SIP digest authentication belongs with #1.)
 Would fix it: `networking-smtp` (client), and `xtend-time` schedules or a
 `calendar` module with RRULE and ICS reading.
 
+### 11. Local cannot be limited to Unix sockets; Credentials do not name the listener
+
+Found building pbxd (milestone 1), at bb17675. `ClientsConfig.Local`
+admits clients presenting nothing at `unix://` sockets **and** at `ws://`
+listeners on the loopback interface, as `LocalIdentity`. app.md says why
+the second is risky ("a proxy on this machine passing other machines'
+connections on to a ws:// listener ... makes them local too"), and a PBX
+is exactly where that happens: the web UI's WebSocket behind nginx or
+Caddy on the same box. pbxd wants the Unix socket's clients to be the
+machine's administrator and nobody else, and cannot say so.
+
+So pbxd leaves Local off and decides in `Admit`. But `Credentials` do not
+say which listener a client came through; pbxd infers a socket's client
+from `Address` not parsing as host and port, which the readme states
+("empty or the socket's over a Unix socket") but which reads as a guess.
+
+Would fix it, either or both:
+- `Local` per listener, or `LocalSockets bool` beside it, covering
+  `unix://` only;
+- `Credentials.Listener` (the address as configured) and
+  `Credentials.Network` (`"unix"`, `"tcp"`), so Admit decides on facts.
+
 ## Fixed
 
 None yet.

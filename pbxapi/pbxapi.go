@@ -1,0 +1,240 @@
+// Package pbxapi is the contract between pbxd and everything that drives
+// it: the terminal, desktop and web UIs, pbxctl, program nodes and plugins
+// (design D4, D9). Every UI action is a call here; nothing reaches the
+// store another way.
+//
+// Who may do what is decided by the caller's role (design D3):
+//   - RoleProvider: the whole install, every tenant (users without a tenant);
+//   - RoleAdmin: one tenant's configuration;
+//   - RoleOperator: one tenant's live calls and queues;
+//   - RoleUser: their own calls, voicemail and settings.
+//
+// A client on pbxd's Unix socket presenting nothing is the machine's own
+// administrator and acts as a provider. Elsewhere a client connects
+// without a token, calls Session.SignIn, and connects again with the token
+// it got.
+//
+// The stubs are generated beside this file:
+//
+//	go generate ./pbxapi
+package pbxapi
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"goframework.io/app-spec/protocol"
+)
+
+//go:generate go run goframework.io/app-plugin/stub Session System Tenants Users Audit
+
+// Version is the API's version.
+const Version = "0.1.0"
+
+// SocketName is pbxd's Unix socket's name in its runtime folder.
+const SocketName = "pbxd.sock"
+
+// The errors pbxd's methods return, matched with errors.Is on both sides.
+var (
+	ErrNotSignedIn    = errors.New("not signed in")
+	ErrForbidden      = errors.New("not allowed")
+	ErrNotFound       = errors.New("not found")
+	ErrExists         = errors.New("already exists")
+	ErrInvalid        = errors.New("invalid")
+	ErrBadCredentials = errors.New("wrong login or password")
+	ErrTooManyTries   = errors.New("too many failed sign-ins, try again later")
+)
+
+func init() {
+	protocol.DeclareErrors(map[string]error{
+		"github.com/codemodify/comms-pbx/pbxapi.ErrNotSignedIn":    ErrNotSignedIn,
+		"github.com/codemodify/comms-pbx/pbxapi.ErrForbidden":      ErrForbidden,
+		"github.com/codemodify/comms-pbx/pbxapi.ErrNotFound":       ErrNotFound,
+		"github.com/codemodify/comms-pbx/pbxapi.ErrExists":         ErrExists,
+		"github.com/codemodify/comms-pbx/pbxapi.ErrInvalid":        ErrInvalid,
+		"github.com/codemodify/comms-pbx/pbxapi.ErrBadCredentials": ErrBadCredentials,
+		"github.com/codemodify/comms-pbx/pbxapi.ErrTooManyTries":   ErrTooManyTries,
+	})
+}
+
+// Roles.
+const (
+	RoleProvider = "provider"
+	RoleAdmin    = "admin"
+	RoleOperator = "operator"
+	RoleUser     = "user"
+)
+
+// Session is signing in and out, and who the caller is.
+type Session interface {
+	// SignIn checks a login and password and returns a token to connect
+	// with. Anyone may call it.
+	SignIn(ctx context.Context, in SignInInput) (SignedIn, error)
+	// SignOut ends the session the caller connected with: its token stops
+	// working at once, on every connection using it.
+	SignOut(ctx context.Context) error
+	// Me is the caller.
+	Me(ctx context.Context) (Me, error)
+	// ChangePassword changes the caller's own password.
+	ChangePassword(ctx context.Context, in ChangePasswordInput) error
+}
+
+// System is the install as a whole.
+type System interface {
+	// Info is pbxd's version and counts. Any signed-in caller.
+	Info(ctx context.Context) (SystemInfo, error)
+}
+
+// Tenants are the companies an install serves (design D6). Providers
+// manage them; an admin reads their own.
+type Tenants interface {
+	List(ctx context.Context) ([]Tenant, error)
+	Create(ctx context.Context, in TenantInput) (Tenant, error)
+	// Update changes Name and Disabled; Slug and ID stay.
+	Update(ctx context.Context, in Tenant) (Tenant, error)
+	// Delete removes a tenant and everything it owns.
+	Delete(ctx context.Context, id string) error
+}
+
+// Users are the people who sign in. Providers manage every user; admins
+// their tenant's (never a provider); operators read their tenant's.
+type Users interface {
+	// List is a tenant's users; "" lists the providers.
+	List(ctx context.Context, tenantID string) ([]User, error)
+	Create(ctx context.Context, in UserInput) (User, error)
+	// Update changes DisplayName, Email, Role and Disabled.
+	Update(ctx context.Context, in User) (User, error)
+	// SetPassword sets another user's password and ends their sessions.
+	SetPassword(ctx context.Context, in PasswordInput) error
+	Delete(ctx context.Context, id string) error
+}
+
+// Audit is the log of every change made through the API.
+type Audit interface {
+	// List is newest first: providers see everything, admins their
+	// tenant's.
+	List(ctx context.Context, in AuditQuery) ([]AuditEntry, error)
+}
+
+// SignInInput is a login, "alice@acme" (user alice of tenant acme) or
+// "admin" (a provider), and its password. Client says what signs in,
+// "pbx-tui on host-1", shown in the user's sessions.
+type SignInInput struct {
+	Login    string `json:"login"`
+	Password string `json:"password"`
+	Client   string `json:"client,omitempty"`
+}
+
+// SignedIn is a new session's token and its user.
+type SignedIn struct {
+	Token   string    `json:"token"`
+	Expires time.Time `json:"expires"`
+	User    User      `json:"user"`
+}
+
+// Me is the caller: a user, or the machine's administrator on the Unix
+// socket (Local, with RoleProvider and no User).
+type Me struct {
+	Local  bool    `json:"local,omitempty"`
+	Role   string  `json:"role"`
+	User   *User   `json:"user,omitempty"`
+	Tenant *Tenant `json:"tenant,omitempty"`
+}
+
+// ChangePasswordInput is the caller's password now and the new one.
+type ChangePasswordInput struct {
+	Old string `json:"old"`
+	New string `json:"new"`
+}
+
+// SystemInfo is pbxd as a whole.
+type SystemInfo struct {
+	Version string    `json:"version"`
+	API     string    `json:"api"`
+	Started time.Time `json:"started"`
+	Tenants int       `json:"tenants"`
+	Users   int       `json:"users"`
+	Clients int       `json:"clients"`
+}
+
+// Tenant is a company served by the install. Slug is its short name in
+// logins and SIP domains: lowercase letters, digits and dashes.
+type Tenant struct {
+	ID       string    `json:"id"`
+	Slug     string    `json:"slug"`
+	Name     string    `json:"name"`
+	Disabled bool      `json:"disabled,omitempty"`
+	Created  time.Time `json:"created"`
+}
+
+// TenantInput is a new tenant.
+type TenantInput struct {
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+// User is a person who signs in. TenantID is empty for providers.
+// Username is lowercase letters, digits, dots, dashes and underscores.
+type User struct {
+	ID          string    `json:"id"`
+	TenantID    string    `json:"tenantId,omitempty"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"displayName,omitempty"`
+	Email       string    `json:"email,omitempty"`
+	Role        string    `json:"role"`
+	Disabled    bool      `json:"disabled,omitempty"`
+	Created     time.Time `json:"created"`
+}
+
+// UserInput is a new user with their first password.
+type UserInput struct {
+	TenantID    string `json:"tenantId,omitempty"`
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName,omitempty"`
+	Email       string `json:"email,omitempty"`
+	Role        string `json:"role"`
+	Password    string `json:"password"`
+}
+
+// PasswordInput sets a user's password.
+type PasswordInput struct {
+	UserID   string `json:"userId"`
+	Password string `json:"password"`
+}
+
+// AuditQuery picks audit entries: a tenant's ("" for all a caller may
+// see), at most Limit (100 by default, 1000 at most), before the entry
+// Before (0 for the newest).
+type AuditQuery struct {
+	TenantID string `json:"tenantId,omitempty"`
+	Limit    int    `json:"limit,omitempty"`
+	Before   int64  `json:"before,omitempty"`
+}
+
+// AuditEntry is one change. Actor is "local" or a user's login.
+type AuditEntry struct {
+	ID       int64     `json:"id"`
+	At       time.Time `json:"at"`
+	Actor    string    `json:"actor"`
+	TenantID string    `json:"tenantId,omitempty"`
+	Action   string    `json:"action"`
+	Object   string    `json:"object"`
+	Detail   string    `json:"detail,omitempty"`
+}
+
+// ChangedEvent is published, with a Change, to every client that may read
+// the changed object.
+const ChangedEvent = "pbx.changed"
+
+// Change says what changed: Kind ("tenant", "user"), the object's ID, its
+// tenant, and Op ("created", "updated", "deleted").
+type Change struct {
+	Kind     string `json:"kind"`
+	ID       string `json:"id"`
+	TenantID string `json:"tenantId,omitempty"`
+	Op       string `json:"op"`
+}
+
+// Events are the events pbxd publishes, for the TypeScript stubs.
+var Events = protocol.Events{ChangedEvent: Change{}}
