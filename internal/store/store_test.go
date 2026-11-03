@@ -248,3 +248,27 @@ func TestObjects(t *testing.T) {
 		t.Fatalf("acme's objects outlived it: %+v", objects)
 	}
 }
+
+func TestPutsOfAStaleObjectConflict(t *testing.T) {
+	ctx := context.Background()
+	store := open(t)
+	acme, _ := store.CreateTenant(ctx, pbxapi.Tenant{Slug: "acme", Name: "Acme"})
+	o := pbxapi.Object{TenantID: acme.ID, Kind: pbxapi.KindVoicemail, Name: "Box", Voicemail: &pbxapi.Voicemail{}}
+	first, err := store.PutObject(ctx, o, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond) // updated is kept to the millisecond
+	one, two := first, first
+	one.Name, two.Name = "One", "Two"
+	if _, err := store.PutObject(ctx, one, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PutObject(ctx, two, nil, nil); !errors.Is(err, pbxapi.ErrConflict) {
+		t.Fatalf("a put of what was read before another's change: %v", err)
+	}
+	two.Updated = time.Time{} // an import names no version
+	if _, err := store.PutObject(ctx, two, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -212,9 +212,9 @@ audio, SIPp-style) grows with every milestone and runs in CI.
   first, so one tenant can take another's before it does. Proposed:
   providers assign DIDs (and the MACs of the phones they ship) to
   tenants; tenant admins route only what was assigned to them.
-- **Concurrent edits**: an object put back after another's change made
-  meanwhile overwrites it. Proposed: objects carry their `updated` time,
-  and a put naming an older one is refused (optimistic concurrency).
+- ~~Concurrent edits~~: done the same night: a put naming an `updated`
+  older than the object's is refused with `ErrConflict` (the UIs' editors
+  and self-service send it; imports, without it, are not checked).
 
 ## Pinned
 

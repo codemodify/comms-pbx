@@ -104,7 +104,9 @@ func (thisRef *Store) PutObject(ctx context.Context, o pbxapi.Object, claims []m
 func (thisRef *Store) PutObjects(ctx context.Context, puts []Put) ([]pbxapi.Object, error) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	kept := make([]pbxapi.Object, len(puts))
+	expected := make([]time.Time, len(puts)) // the Updated each put read, for the conflict check
 	for i, put := range puts {
+		expected[i] = put.Object.Updated
 		o := put.Object
 		if o.ID == "" {
 			o.ID = NewID()
@@ -132,6 +134,15 @@ func (thisRef *Store) PutObjects(ctx context.Context, puts []Put) ([]pbxapi.Obje
 				}
 				if kind != o.Kind {
 					return fmt.Errorf("%w: %s %q stays the kind it was made (%s)", pbxapi.ErrInvalid, o.Kind, o.Name, kind)
+				}
+				if !expected[i].IsZero() {
+					var updated int64
+					if err := tx.QueryRowContext(ctx, "SELECT updated FROM objects WHERE id = ?", o.ID).Scan(&updated); err != nil {
+						return err
+					}
+					if updated != millis(expected[i]) {
+						return fmt.Errorf("%w: %s %q", pbxapi.ErrConflict, o.Kind, o.Name)
+					}
 				}
 				o.Created = fromMillis(created)
 			}

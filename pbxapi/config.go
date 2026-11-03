@@ -13,8 +13,15 @@ import (
 // ErrInUse is an object others point at, which cannot go until they stop.
 var ErrInUse = errors.New("in use")
 
+// ErrConflict is a put of an object changed since it was read: its
+// Updated is not the object's any more. Read it again, and redo the change.
+var ErrConflict = errors.New("changed meanwhile")
+
 func init() {
-	protocol.DeclareErrors(map[string]error{"github.com/codemodify/comms-pbx/pbxapi.ErrInUse": ErrInUse})
+	protocol.DeclareErrors(map[string]error{
+		"github.com/codemodify/comms-pbx/pbxapi.ErrInUse":    ErrInUse,
+		"github.com/codemodify/comms-pbx/pbxapi.ErrConflict": ErrConflict,
+	})
 }
 
 // Config is a tenant's PBX: the objects an admin configures (FreePBX's
@@ -28,6 +35,8 @@ type Config interface {
 	Get(ctx context.Context, id string) (Object, error)
 	// Put creates an object (without an ID) or replaces one. Defaults are
 	// filled in, secrets made when empty; the object as kept comes back.
+	// A replacement giving Updated is refused with ErrConflict when the
+	// object changed since (an import leaves it zero).
 	Put(ctx context.Context, in Object) (Object, error)
 	// PutMany puts objects all at once, or none: objects may point at
 	// each other (an extension's no-answer to a ring group it is in). An
