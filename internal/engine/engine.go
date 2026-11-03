@@ -81,10 +81,17 @@ type Voicemail interface {
 }
 
 // Observer is told each step of a call and how it ended: a trace's steps,
-// a real call's event log.
+// a real call's event log (CEL) and its record (CDR).
 type Observer interface {
 	Step(object pbxapi.Object, kind, detail string)
+	// End is how the call's walk through the graph ended.
 	End(how, detail string)
+	// Answered is told the extension that answered (nil: someone outside,
+	// or a ring group's member the dialer does not name).
+	Answered(by *pbxapi.Object)
+	// Hangup is told when the caller's leg is done: after the
+	// conversation, or at once when the call ended without one.
+	Hangup()
 }
 
 // Clock tells the time time conditions read.
@@ -141,6 +148,7 @@ func (thisRef *run) end(how, detail string, args ...any) {
 // Inbound takes a call from outside to a DID through the inbound routes.
 func (thisRef *Engine) Inbound(ctx context.Context, leg Channel, call Call) {
 	r := thisRef.start(ctx, leg, call)
+	defer thisRef.Observer.Hangup()
 	g := thisRef.Graph
 	did, ok := g.DIDs[call.To]
 	if !ok {
@@ -194,6 +202,7 @@ func (thisRef *Engine) Inbound(ctx context.Context, leg Channel, call Call) {
 // through the outbound routes, as its class of service allows.
 func (thisRef *Engine) Internal(ctx context.Context, leg Channel, call Call) {
 	r := thisRef.start(ctx, leg, call)
+	defer thisRef.Observer.Hangup()
 	from := call.Extension
 	if from == nil || from.Kind != pbxapi.KindExtension {
 		r.end("error", "the calling extension is not there")
@@ -366,6 +375,7 @@ func (thisRef *run) extension(o pbxapi.Object) (pbxapi.Destination, bool) {
 	switch {
 	case err == nil:
 		thisRef.step(o, o.Kind, "rings %s for %ds", o.Number, e.RingSeconds)
+		thisRef.e.Observer.Answered(&o)
 		thisRef.bridge(answered, "%s %q answers", o.Number, o.Name)
 		return pbxapi.Destination{}, true
 	case errors.Is(err, ErrUnavailable):
@@ -429,6 +439,11 @@ func (thisRef *run) ringGroup(o pbxapi.Object) (pbxapi.Destination, bool) {
 		}
 		answered, err := thisRef.e.Dialer.Ring(thisRef.ctx, thisRef.call, round, ring)
 		if err == nil {
+			if len(round) == 1 && round[0].Extension != nil {
+				thisRef.e.Observer.Answered(round[0].Extension)
+			} else {
+				thisRef.e.Observer.Answered(nil)
+			}
 			thisRef.bridge(answered, "a member of %q answers", o.Name)
 			return pbxapi.Destination{}, true
 		}
@@ -575,8 +590,9 @@ func (thisRef *run) dialOut(number string, from *pbxapi.Object) {
 			thisRef.leg.Hangup("normal")
 			return
 		}
-		thisRef.e.Bridger.Bridge(thisRef.ctx, thisRef.leg, answered)
+		thisRef.e.Observer.Answered(nil)
 		thisRef.end("external", "out through trunk %q as %s", trunk.Name, out)
+		thisRef.e.Bridger.Bridge(thisRef.ctx, thisRef.leg, answered)
 		return
 	}
 	thisRef.step(route, pbxapi.KindOutbound, "takes %s", number)

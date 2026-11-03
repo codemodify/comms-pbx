@@ -44,6 +44,9 @@ func (thisRef *tracer) Step(o pbxapi.Object, kind, detail string) {
 	thisRef.trace.Steps = append(thisRef.trace.Steps, pbxapi.TraceStep{ObjectID: o.ID, Kind: kind, Name: o.Name, Detail: detail})
 }
 
+func (*tracer) Answered(*pbxapi.Object) {}
+func (*tracer) Hangup()                 {}
+
 func (thisRef *tracer) End(how, detail string) {
 	thisRef.trace.Steps = append(thisRef.trace.Steps, pbxapi.TraceStep{Kind: "end", Detail: detail})
 	thisRef.trace.End = how

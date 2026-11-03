@@ -22,13 +22,15 @@ type script struct {
 	lookup  func(pbxapi.Object) (string, error)
 	program func(pbxapi.Object) (string, error)
 
-	rounds  [][]string // the targets of each Ring, by extension number or outside number
-	played  []string   // the prompts played
-	bridged []string   // who the caller was bridged to
-	boxes   []string   // the voicemail boxes messages were left in
-	hungUp  string
-	steps   []string
-	end     string
+	rounds     [][]string // the targets of each Ring, by extension number or outside number
+	played     []string   // the prompts played
+	bridged    []string   // who the caller was bridged to
+	boxes      []string   // the voicemail boxes messages were left in
+	hungUp     string
+	steps      []string
+	end        string
+	answeredBy string
+	hangups    int
 }
 
 type leg struct {
@@ -93,6 +95,12 @@ func (thisRef *script) Step(o pbxapi.Object, kind, detail string) {
 	thisRef.steps = append(thisRef.steps, kind+" "+o.ID+": "+detail)
 }
 func (thisRef *script) End(how, detail string) { thisRef.end = how + ": " + detail }
+func (thisRef *script) Answered(by *pbxapi.Object) {
+	if by != nil {
+		thisRef.answeredBy = by.ID
+	}
+}
+func (thisRef *script) Hangup() { thisRef.hangups++ }
 
 // open is the test office at 10:00 on a Tuesday in New York.
 var open = time.Date(2026, 11, 3, 10, 0, 0, 0, mustZone("America/New_York"))
@@ -134,6 +142,9 @@ func TestIVRToSalesRingsEveryoneAndBridgesWhoAnswers(t *testing.T) {
 	call(t, s, nil)
 	if len(s.rounds) != 1 || strings.Join(s.rounds[0], ",") != "201,202" {
 		t.Fatalf("rounds %v, want 201 and 202 at once", s.rounds)
+	}
+	if s.hangups != 1 {
+		t.Fatalf("hangups told %d times", s.hangups)
 	}
 	if len(s.bridged) != 1 || s.bridged[0] != "bob's phone" || !strings.HasPrefix(s.end, "answered") {
 		t.Fatalf("bridged %v, end %q", s.bridged, s.end)
@@ -223,8 +234,8 @@ func TestLookupAndProgramChoose(t *testing.T) {
 	// a VIP goes to alice
 	s := &script{lookup: func(pbxapi.Object) (string, error) { return "vip", nil }, ring: func([]string) (string, error) { return "alice's phone", nil }}
 	call(t, s, withNodes)
-	if len(s.rounds) != 1 || s.rounds[0][0] != "201" || len(s.bridged) != 1 {
-		t.Fatalf("vip: rounds %v, bridged %v, %s", s.rounds, s.bridged, s.end)
+	if len(s.rounds) != 1 || s.rounds[0][0] != "201" || len(s.bridged) != 1 || s.answeredBy != "alice" {
+		t.Fatalf("vip: rounds %v, bridged %v, answered by %q, %s", s.rounds, s.bridged, s.answeredBy, s.end)
 	}
 	// anyone else meets the bot, which asks for a human: sales
 	s = &script{lookup: func(pbxapi.Object) (string, error) { return "regular", nil },

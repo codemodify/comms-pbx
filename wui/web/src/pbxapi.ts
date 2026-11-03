@@ -31,6 +31,37 @@ export interface Ban {
 	count: number;
 }
 
+export interface CallEvent {
+	at: string;
+	kind: string;
+	objectId?: string;
+	name?: string;
+	detail: string;
+}
+
+export interface CallQuery {
+	tenantId?: string;
+	extensionId?: string;
+	limit?: number;
+	before?: string;
+}
+
+export interface CallRecord {
+	id: string;
+	tenantId: string;
+	direction: string;
+	from: string;
+	to: string;
+	extensionId?: string;
+	answeredBy?: string;
+	started: string;
+	answered?: string;
+	ended?: string;
+	end: string;
+	detail?: string;
+	events?: CallEvent[] | null;
+}
+
 export interface Change {
 	kind: string;
 	id: string;
@@ -501,6 +532,23 @@ export function newLive(caller: Caller): Live {
 	};
 }
 
+export const CallsAPI = "github.com/codemodify/comms-pbx/pbxapi.Calls";
+export const CallsVersion = "0.1.0";
+
+export interface Calls {
+	Get(input: string, options?: CallOptions): Promise<CallRecord>;
+	List(input: CallQuery, options?: CallOptions): Promise<CallRecord[] | null>;
+}
+
+// newCalls returns a Calls whose methods call the side that offers it.
+export function newCalls(caller: Caller): Calls {
+	caller.use(CallsAPI, CallsVersion);
+	return {
+		Get: (input: string, options?: CallOptions) => caller.call(CallsAPI + ".Get", { value: input }, "value", options) as Promise<CallRecord>,
+		List: (input: CallQuery, options?: CallOptions) => caller.call(CallsAPI + ".List", { value: input }, "value", options) as Promise<CallRecord[] | null>,
+	};
+}
+
 // The events Config's side publishes.
 export const ChangedEvent = "pbx.changed";
 
@@ -661,6 +709,24 @@ export function implementLive(implementation: LiveImplementation): Implementatio
 			Bans: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Bans(context) },
 			Registrations: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Registrations(input as string, context) },
 			Unban: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Unban(input as string, context) },
+		},
+	};
+}
+
+// CallsImplementation is Calls as a client implements it, to offer it.
+export interface CallsImplementation {
+	Get(input: string, context: HandlerContext): Promise<CallRecord> | CallRecord;
+	List(input: CallQuery, context: HandlerContext): Promise<CallRecord[] | null> | CallRecord[] | null;
+}
+
+// implementCalls offers implementation as Calls, to the side that calls it.
+export function implementCalls(implementation: CallsImplementation): Implementation {
+	return {
+		api: CallsAPI,
+		version: CallsVersion,
+		functions: {
+			Get: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Get(input as string, context) },
+			List: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.List(input as CallQuery, context) },
 		},
 	};
 }

@@ -49,6 +49,7 @@ type PBX struct {
 	Audit      pbxapi.Audit
 	Config     pbxapi.Config
 	Live       pbxapi.Live
+	Calls      pbxapi.Calls
 }
 
 // Options are how a UI connects.
@@ -85,7 +86,7 @@ func Connect(ctx context.Context, options Options) (*PBX, error) {
 		return nil, err
 	}
 	return &PBX{options.Address, connection, pbxapi.NewAuth(connection), pbxapi.NewSystem(connection), pbxapi.NewTenants(connection),
-		pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection), pbxapi.NewLive(connection)}, nil
+		pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection), pbxapi.NewLive(connection), pbxapi.NewCalls(connection)}, nil
 }
 
 // Close ends the connection.

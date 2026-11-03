@@ -29,6 +29,9 @@ type pbx struct {
 // telephony is the SIP side's state of the pbxd start makes last.
 var telephony service.Telephony
 
+// db is the store of the pbxd start makes last.
+var db *store.Store
+
 func start(t *testing.T) pbx {
 	t.Helper()
 	telephony = service.Telephony{Directory: registrar.NewDirectory(), Location: registrar.NewLocation(), Guard: guard.New(guard.Settings{})}
@@ -38,7 +41,7 @@ func start(t *testing.T) pbx {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(folder) })
-	db, err := store.Open(ctx, filepath.Join(folder, "pbx.db"))
+	db, err = store.Open(ctx, filepath.Join(folder, "pbx.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +59,7 @@ func start(t *testing.T) pbx {
 		protocol.Implement[pbxapi.Audit](pbx.Audit(), pbxapi.Version),
 		protocol.Implement[pbxapi.Config](pbx.Config(), pbxapi.Version),
 		protocol.Implement[pbxapi.Live](pbx.Live(), pbxapi.Version),
+		protocol.Implement[pbxapi.Calls](pbx.Calls(), pbxapi.Version),
 	)
 	pbx.SetClients(clients)
 	if err := pbx.SetTelephony(ctx, telephony); err != nil {
@@ -80,6 +84,7 @@ type apis struct {
 	audit      pbxapi.Audit
 	config     pbxapi.Config
 	live       pbxapi.Live
+	calls      pbxapi.Calls
 }
 
 func connect(t *testing.T, address, token string, parts ...client.Part) (apis, error) {
@@ -92,7 +97,7 @@ func connect(t *testing.T, address, token string, parts ...client.Part) (apis, e
 	}
 	t.Cleanup(func() { connection.Close() })
 	return apis{connection, pbxapi.NewAuth(connection), pbxapi.NewSystem(connection), pbxapi.NewTenants(connection),
-		pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection), pbxapi.NewLive(connection)}, nil
+		pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection), pbxapi.NewLive(connection), pbxapi.NewCalls(connection)}, nil
 }
 
 // must is value, panicking (failing the test, with the stack) on err.
