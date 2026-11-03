@@ -148,7 +148,7 @@ func (thisRef *tui) connect(token string) {
 		})
 		return
 	}
-	me, err := pbx.Session.Me(thisRef.ctx)
+	me, err := pbx.Auth.Me(thisRef.ctx)
 	if errors.Is(err, pbxapi.ErrNotSignedIn) {
 		thisRef.generation.Add(1)
 		pbx.Close()
@@ -325,7 +325,7 @@ func (thisRef *tui) chooseTenant() {
 
 func (thisRef *tui) signOut() {
 	thisRef.call(func(ctx context.Context) error {
-		err := thisRef.pbx.Session.SignOut(ctx)
+		err := thisRef.pbx.Auth.SignOut(ctx)
 		link.SaveToken(thisRef.address, "")
 		thisRef.app.Do(thisRef.app.Quit)
 		return err

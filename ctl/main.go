@@ -171,7 +171,7 @@ func command() (*cliflags.Command, error) {
 type ctl struct {
 	ctx     context.Context
 	globals *globals
-	session pbxapi.Session
+	auth    pbxapi.Auth
 	system  pbxapi.System
 	tenants pbxapi.Tenants
 	users   pbxapi.Users
@@ -196,7 +196,7 @@ func run(handler func(*ctl, *cliflags.Invocation) error) func(*cliflags.Invocati
 			return fmt.Errorf("connecting to pbxd at %s: %w", address, err)
 		}
 		defer connection.Close()
-		return handler(&ctl{ctx, globals, pbxapi.NewSession(connection), pbxapi.NewSystem(connection),
+		return handler(&ctl{ctx, globals, pbxapi.NewAuth(connection), pbxapi.NewSystem(connection),
 			pbxapi.NewTenants(connection), pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection)}, invocation)
 	}
 }
@@ -304,7 +304,7 @@ func info(thisRef *ctl, _ *cliflags.Invocation) error {
 }
 
 func me(thisRef *ctl, _ *cliflags.Invocation) error {
-	me, err := thisRef.session.Me(thisRef.ctx)
+	me, err := thisRef.auth.Me(thisRef.ctx)
 	if err != nil {
 		return err
 	}
@@ -327,7 +327,7 @@ func signIn(thisRef *ctl, invocation *cliflags.Invocation) error {
 		return err
 	}
 	host, _ := os.Hostname()
-	signed, err := thisRef.session.SignIn(thisRef.ctx, pbxapi.SignInInput{Login: flags.Login, Password: secret, Client: "pbxctl on " + host})
+	signed, err := thisRef.auth.SignIn(thisRef.ctx, pbxapi.SignInInput{Login: flags.Login, Password: secret, Client: "pbxctl on " + host})
 	if err != nil {
 		return err
 	}
@@ -335,7 +335,7 @@ func signIn(thisRef *ctl, invocation *cliflags.Invocation) error {
 }
 
 func signOut(thisRef *ctl, _ *cliflags.Invocation) error {
-	return thisRef.session.SignOut(thisRef.ctx)
+	return thisRef.auth.SignOut(thisRef.ctx)
 }
 
 func changePassword(thisRef *ctl, _ *cliflags.Invocation) error {
@@ -347,7 +347,7 @@ func changePassword(thisRef *ctl, _ *cliflags.Invocation) error {
 	if err != nil {
 		return err
 	}
-	return thisRef.session.ChangePassword(thisRef.ctx, pbxapi.ChangePasswordInput{Old: old, New: fresh})
+	return thisRef.auth.ChangePassword(thisRef.ctx, pbxapi.ChangePasswordInput{Old: old, New: fresh})
 }
 
 func audit(thisRef *ctl, invocation *cliflags.Invocation) error {

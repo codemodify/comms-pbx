@@ -159,6 +159,28 @@ Would fix it, either or both:
 - `Credentials.Listener` (the address as configured) and
   `Credentials.Network` (`"unix"`, `"tcp"`), so Admit decides on facts.
 
+### 12. TypeScript stubs do not compile for an API named Session (or Caller, Implementation, ...)
+
+Found building pbxd's web UI, at 4c9f92a. `go run goframework.io/app-plugin/stub
+-typescript ... Session ...` writes
+
+```ts
+import type { Caller, CallOptions, HandlerContext, Implementation, Session } from "app-client-typescript";
+...
+export interface Session { SignIn(...): ...; ... }
+```
+
+and tsc refuses it: "TS2440: Import declaration conflicts with local
+declaration of 'Session'", then every use of the API's interface reads the
+client's `Session` instead. An API named `Caller`, `CallOptions`,
+`HandlerContext` or `Implementation` breaks the same way; `Session` is the
+likely one (sign-in APIs). The Go stubs have no such problem.
+
+comms-pbx renamed its API to `Auth`. Would fix it: the generator importing
+the client's names under aliases no API can take (`import type * as
+appclient from "app-client-typescript"`, then `appclient.Caller`), or
+refusing such a name with a message naming the interface.
+
 ## What pbxd needs of #1–#7 and #10 (for the telephony design note)
 
 Written 2026-11-03 after goframework.io took #1–#10 (its todo.md, ~02:50

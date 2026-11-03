@@ -42,7 +42,7 @@ func Local(address string) bool { return strings.HasPrefix(address, "unix://") }
 type PBX struct {
 	Address    string
 	Connection *client.Connection
-	Session    pbxapi.Session
+	Auth       pbxapi.Auth
 	System     pbxapi.System
 	Tenants    pbxapi.Tenants
 	Users      pbxapi.Users
@@ -83,7 +83,7 @@ func Connect(ctx context.Context, options Options) (*PBX, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &PBX{options.Address, connection, pbxapi.NewSession(connection), pbxapi.NewSystem(connection), pbxapi.NewTenants(connection),
+	return &PBX{options.Address, connection, pbxapi.NewAuth(connection), pbxapi.NewSystem(connection), pbxapi.NewTenants(connection),
 		pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection)}, nil
 }
 
@@ -101,7 +101,7 @@ func SignIn(ctx context.Context, address, name, version, login, password string)
 	}
 	defer connection.Close()
 	host, _ := os.Hostname()
-	signed, err := pbxapi.NewSession(connection).SignIn(ctx, pbxapi.SignInInput{Login: login, Password: password, Client: name + " on " + host})
+	signed, err := pbxapi.NewAuth(connection).SignIn(ctx, pbxapi.SignInInput{Login: login, Password: password, Client: name + " on " + host})
 	if err != nil {
 		return "", err
 	}

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>comms-pbx</title>
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+	<strong class="brand">comms-pbx</strong>
+	<nav id="tabs" role="tablist" aria-label="Pages"></nav>
+	<span class="spacer"></span>
+	<label id="tenant-box" hidden>Tenant <select id="tenant"></select></label>
+	<span id="who"></span>
+	<button type="button" id="signout" hidden>Sign out</button>
+</header>
+<main id="main">
+	<p class="muted">Connecting…</p>
+</main>
+<footer><span id="status">connecting</span></footer>
+<div id="toasts" aria-live="polite"></div>
+<dialog id="dialog"><form method="dialog" id="dialog-form"><h2 id="dialog-title"></h2><div id="dialog-body"></div><p id="dialog-error" class="error"></p><menu id="dialog-buttons"></menu></form></dialog>
+</body>
+</html>

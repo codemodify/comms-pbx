@@ -17,9 +17,9 @@ import (
 
 // Session.
 
-type sessionAPI struct{ *Service }
+type authAPI struct{ *Service }
 
-func (thisRef sessionAPI) SignIn(ctx context.Context, in pbxapi.SignInInput) (pbxapi.SignedIn, error) {
+func (thisRef authAPI) SignIn(ctx context.Context, in pbxapi.SignInInput) (pbxapi.SignedIn, error) {
 	username, slug, _ := strings.Cut(strings.ToLower(strings.TrimSpace(in.Login)), "@")
 	address := ""
 	if client := clienthost.ClientOf(ctx); client != nil {
@@ -78,7 +78,7 @@ func (thisRef sessionAPI) SignIn(ctx context.Context, in pbxapi.SignInInput) (pb
 	return pbxapi.SignedIn{Token: token, Expires: session.Expires, User: user}, nil
 }
 
-func (thisRef sessionAPI) SignOut(ctx context.Context) error {
+func (thisRef authAPI) SignOut(ctx context.Context) error {
 	p, err := thisRef.caller(ctx)
 	if err != nil {
 		return err
@@ -96,7 +96,7 @@ func (thisRef sessionAPI) SignOut(ctx context.Context) error {
 	return nil
 }
 
-func (thisRef sessionAPI) Me(ctx context.Context) (pbxapi.Me, error) {
+func (thisRef authAPI) Me(ctx context.Context) (pbxapi.Me, error) {
 	p, err := thisRef.caller(ctx)
 	if err != nil {
 		return pbxapi.Me{}, err
@@ -113,7 +113,7 @@ func (thisRef sessionAPI) Me(ctx context.Context) (pbxapi.Me, error) {
 	return me, nil
 }
 
-func (thisRef sessionAPI) ChangePassword(ctx context.Context, in pbxapi.ChangePasswordInput) error {
+func (thisRef authAPI) ChangePassword(ctx context.Context, in pbxapi.ChangePasswordInput) error {
 	p, err := thisRef.caller(ctx)
 	if err != nil {
 		return err

@@ -107,7 +107,7 @@ func (thisRef *mePage) changePassword() {
 	form.AddField("new", "New password", widgets.NewPasswordField("10 characters at least")).Required()
 	form.OnSubmit(func(values map[string]any) {
 		thisRef.t.call(func(ctx context.Context) error {
-			err := thisRef.t.pbx.Session.ChangePassword(ctx, pbxapi.ChangePasswordInput{Old: values["old"].(string), New: values["new"].(string)})
+			err := thisRef.t.pbx.Auth.ChangePassword(ctx, pbxapi.ChangePasswordInput{Old: values["old"].(string), New: values["new"].(string)})
 			if err == nil {
 				thisRef.t.app.Do(func() { widgets.Notify(thisRef.t.app, "Password changed; your other sessions ended", widgets.Success) })
 			}

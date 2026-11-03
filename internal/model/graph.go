@@ -541,7 +541,11 @@ func (thisRef *tracer) at1(o pbxapi.Object) (pbxapi.Destination, bool) {
 			return pbxapi.Destination{}, true
 		}
 		open, why := Open(*schedule.Schedule, thisRef.at)
-		thisRef.step(o, o.Kind, "%s at %s: %s", schedule.Name, thisRef.at.Format(time.RFC3339), why)
+		at := thisRef.at
+		if location, err := time.LoadLocation(schedule.Schedule.TimeZone); err == nil {
+			at = at.In(location) // as the schedule reads it
+		}
+		thisRef.step(o, o.Kind, "%s at %s: %s", schedule.Name, at.Format("Mon 2006-01-02 15:04 MST"), why)
 		if open {
 			return c.Open, false
 		}

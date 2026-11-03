@@ -18,20 +18,29 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/codemodify/comms-pbx/internal/service"
 	"github.com/codemodify/comms-pbx/internal/store"
+	"github.com/codemodify/comms-pbx/internal/wui"
 	"github.com/codemodify/comms-pbx/pbxapi"
 	app "goframework.io/app-as-service-w-plugins"
 	"goframework.io/app-spec/protocol"
 	config "goframework.io/config-json"
 	source "goframework.io/config-source-file"
 	logconfig "goframework.io/logging-config"
+	connections "goframework.io/networking-connections"
+	httpserver "goframework.io/networking-http-server"
 	"goframework.io/vfs"
 	disk "goframework.io/vfs-source-disk"
 
@@ -59,6 +68,21 @@ type Config struct {
 	Origins []string `json:"origins,omitempty"`
 	// Database is the SQLite file; pbx.db in the data folder by default.
 	Database string `json:"database,omitempty"`
+	// Web serves the web UI's page, when given.
+	Web *Web `json:"web,omitempty"`
+}
+
+// Web is where pbxd serves the web UI's page.
+type Web struct {
+	// Listen is the address the page is served at: "127.0.0.1:7480",
+	// ":443".
+	Listen string `json:"listen"`
+	// URL is the page's address as browsers see it: "https://pbx.example.com";
+	// http://<listen> by default. With https, Config.TLS serves it.
+	URL string `json:"url,omitempty"`
+	// Clients is where the page connects: "wss://pbx.example.com:7444/clients";
+	// by default the first ws:// or wss:// listener, its host the page's.
+	Clients string `json:"clients,omitempty"`
 }
 
 func main() {
@@ -90,6 +114,7 @@ func main() {
 
 	var db *store.Store
 	var clients *app.Clients
+	var web *httpserver.Server
 	app.Run(app.App[Config]{
 		Name:    "pbxd",
 		Version: Version,
@@ -107,14 +132,22 @@ func main() {
 				return err
 			}
 			pbx := service.New(db, Version)
+			origins := config.Origins
+			var page http.Handler
+			if config.Web != nil {
+				if page, origins, err = webPage(&config); err != nil {
+					db.Close()
+					return err
+				}
+			}
 			clients = app.NewClients(app.ClientsConfig{
 				Listen:  config.Listen,
 				TLS:     config.TLS,
-				Origins: config.Origins,
+				Origins: origins,
 				Admit:   pbx.Admit, // the Unix socket's clients are the machine's administrator
 
 			},
-				app.Implement[pbxapi.Session](pbx.Session(), pbxapi.Version),
+				app.Implement[pbxapi.Auth](pbx.Auth(), pbxapi.Version),
 				app.Implement[pbxapi.System](pbx.System(), pbxapi.Version),
 				app.Implement[pbxapi.Tenants](pbx.Tenants(), pbxapi.Version),
 				app.Implement[pbxapi.Users](pbx.Users(), pbxapi.Version),
@@ -127,6 +160,27 @@ func main() {
 				return err
 			}
 			a.Log.Infof("pbxd %s: database %s, serving clients at %v", Version, config.Database, config.Listen)
+			if page != nil {
+				listener, err := net.Listen("tcp", config.Web.Listen)
+				if err != nil {
+					clients.Stop(ctx)
+					db.Close()
+					return fmt.Errorf("web: %w", err)
+				}
+				if strings.HasPrefix(config.Web.URL, "https://") {
+					tlsConfig, err := connections.TLSFiles{Certificate: config.TLS.Certificate, Key: config.TLS.Key}.Config()
+					if err != nil {
+						listener.Close()
+						clients.Stop(ctx)
+						db.Close()
+						return fmt.Errorf("web: %w", err)
+					}
+					listener = tls.NewListener(listener, tlsConfig)
+				}
+				web = &httpserver.Server{HTTP: &http.Server{Handler: page, ReadHeaderTimeout: 10 * time.Second}}
+				go web.Serve(listener)
+				a.Log.Infof("serving the web UI at %s (%s), connecting to %s", config.Web.URL, config.Web.Listen, config.Web.Clients)
+			}
 			return nil
 		},
 		Run: func(ctx context.Context, a *app.Context[Config]) error {
@@ -147,10 +201,55 @@ func main() {
 			}
 		},
 		Stop: func(ctx context.Context, a *app.Context[Config]) error {
+			if web != nil {
+				web.Shutdown(ctx)
+			}
 			clients.Stop(ctx)
 			return db.Close()
 		},
 	}, nil)
+}
+
+// webPage is the web UI's handler, its configuration's defaults filled in,
+// and the clients' origins with the page's added.
+func webPage(config *Config) (http.Handler, []string, error) {
+	w := config.Web
+	if w.URL == "" {
+		w.URL = "http://" + w.Listen
+	}
+	page, err := url.Parse(w.URL)
+	if err != nil || (page.Scheme != "http" && page.Scheme != "https") {
+		return nil, nil, fmt.Errorf("web: url %q: http:// or https://", w.URL)
+	}
+	if w.Clients == "" {
+		for _, address := range config.Listen {
+			if strings.HasPrefix(address, "ws://") || strings.HasPrefix(address, "wss://") {
+				listener, err := url.Parse(address)
+				if err != nil {
+					continue
+				}
+				host := listener.Hostname()
+				if host == "0.0.0.0" || host == "::" || host == "" {
+					host = page.Hostname()
+				}
+				listener.Host = net.JoinHostPort(host, listener.Port())
+				w.Clients = listener.String()
+				break
+			}
+		}
+	}
+	if w.Clients == "" {
+		return nil, nil, errors.New("web: the page needs a ws:// or wss:// listener in listen to connect to")
+	}
+	handler, err := wui.Handler(w.Clients)
+	if err != nil {
+		return nil, nil, err
+	}
+	origins, err := wui.Origins(w.URL)
+	if err != nil {
+		return nil, nil, err
+	}
+	return handler, append(slices.Clone(config.Origins), origins...), nil
 }
 
 // Places are pbxd's folders: the machine's service folders as root, the

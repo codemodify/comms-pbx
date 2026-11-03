@@ -24,14 +24,18 @@ on the local [goframework.io](https://goframework.io).
   providers, and each user's own page (do not disturb, forwarding,
   voicemail PIN, password); signs in over the network and keeps its
   token; refreshes as pbxd reports changes.
-- SIP and media: built in goframework.io (design P13); the web and
-  desktop UIs next.
+- The web UI, served by pbxd: the same pages as the terminal UI, in a
+  browser (plain TypeScript on goframework's TypeScript client, its stubs
+  generated from pbxapi; a strict Content-Security-Policy).
+- SIP and media: built in goframework.io (design P13); the desktop UI
+  next.
 
 ## Build
 
 ```sh
 python3 ~/go/src/goframework.io/tools/app-workspace.py .   # once: go.work over the local goframework
 ./build.sh                                                 # bin/pbxd, bin/pbxctl, bin/pbx-tui
+./build.sh web                                             # the web UI's page too (tsc, esbuild)
 GOPROXY=off go test ./...
 ```
 
@@ -64,6 +68,19 @@ bin/pbxctl check --tenant acme
 bin/pbxctl trace --tenant acme --to +12125550100 --at 2026-12-25T10:00:00-05:00
 bin/pbxctl trace --tenant acme --extension 202 --to 9011493012345
 ```
+
+The web UI: give pbxd a WebSocket listener and a page listener in
+`pbxd.json`, and open http://127.0.0.1:7480:
+
+```json
+{
+  "listen": ["unix:///run/user/1000/comms-pbx/pbxd.sock", "ws://127.0.0.1:7444/clients"],
+  "web": {"listen": "127.0.0.1:7480"}
+}
+```
+
+(On a server: `"wss://0.0.0.0:7444/clients"`, `"web": {"listen": ":443",
+"url": "https://pbx.example.com"}` and `"tls"`.)
 
 Or in a terminal: `bin/pbx-tui` (on pbxd's machine), `bin/pbx-tui --daemon
 wss://pbx.example.com:7444/clients` (elsewhere; it asks to sign in).

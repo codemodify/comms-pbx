@@ -1,0 +1,592 @@
+// comms-pbx's web UI: the PBX pbxd keeps, in a browser, as the terminal
+// UI shows it. The page asks pbxd where its clients connect
+// (/config.json), signs in there, keeps the token in this browser, and
+// shows the pages the caller's role has: the PBX's objects, Check, Trace,
+// Users, Audit, Tenants for providers, and Me for everyone signed in.
+
+import { connect, NotConnectedError, RefusedError, RemoteError, type Connection } from "app-client-typescript";
+import * as api from "./pbxapi.ts";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+// h makes an element: h("td", {class: "id"}, "text", child).
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string | boolean | ((e: Event) => void)> = {}, ...children: (Node | string | null | undefined)[]): HTMLElementTagNameMap[K] {
+	const element = document.createElement(tag);
+	for (const [name, value] of Object.entries(attrs)) {
+		if (typeof value === "function") element.addEventListener(name, value);
+		else if (value === true) element.setAttribute(name, "");
+		else if (value !== false) element.setAttribute(name, value);
+	}
+	for (const child of children) if (child !== null && child !== undefined) element.append(child);
+	return element;
+}
+
+const errorCode = (name: string) => "github.com/codemodify/comms-pbx/pbxapi." + name;
+
+// message is an error as a person reads it: pbxd's answer without the API's name.
+function message(error: unknown): string {
+	if (error instanceof NotConnectedError) return "pbxd is not reachable";
+	if (error instanceof RemoteError) return error.message.replace(/^.*?pbxapi\.[A-Za-z]+\.[A-Za-z]+: /, "");
+	return String(error instanceof Error ? error.message : error);
+}
+
+function toast(text: string, kind: "info" | "success" | "failure" = "info"): void {
+	const element = h("div", { class: "toast " + kind, role: kind === "failure" ? "alert" : "status" }, text);
+	$("toasts").append(element);
+	setTimeout(() => element.remove(), Math.min(4000 + text.length * 50, 20000));
+}
+
+// --- the connection ----------------------------------------------------------
+
+let clientsURL = "";
+let connection: Connection | undefined;
+let auth: api.Auth;
+let system: api.System;
+let tenants: api.Tenants;
+let users: api.Users;
+let audit: api.Audit;
+let config: api.Config;
+let me: api.Me;
+let tenant: api.Tenant | undefined; // the tenant shown
+
+const tokenKey = () => "comms-pbx-token " + clientsURL;
+
+async function boot(): Promise<void> {
+	try {
+		const answer = await fetch("config.json", { cache: "no-store" });
+		clientsURL = ((await answer.json()) as { clients: string }).clients;
+	} catch (error) {
+		show(h("p", { class: "error" }, "pbxd's page has no configuration: " + message(error)));
+		return;
+	}
+	await open(localStorage.getItem(tokenKey()) ?? "");
+}
+
+// open connects with token ("" for none) and shows the PBX, or the sign-in form.
+async function open(token: string): Promise<void> {
+	connection?.close();
+	try {
+		connection = await connect({
+			url: clientsURL, name: "web", version: "0.1.0", token, reconnect: true,
+			onConnected: () => status("connected"),
+			onDisconnected: () => status("connection lost, connecting again…"),
+			events: { [api.ChangedEvent]: () => refresh() },
+		});
+	} catch (error) {
+		if (token && error instanceof RefusedError) {
+			localStorage.removeItem(tokenKey()); // the token is no longer good
+			return open("");
+		}
+		show(h("p", { class: "error" }, "pbxd is not reachable at " + clientsURL + ": " + message(error)));
+		return;
+	}
+	auth = api.newAuth(connection);
+	system = api.newSystem(connection);
+	tenants = api.newTenants(connection);
+	users = api.newUsers(connection);
+	audit = api.newAudit(connection);
+	config = api.newConfig(connection);
+	try {
+		me = await auth.Me();
+	} catch (error) {
+		if (error instanceof RemoteError && error.is(errorCode("ErrNotSignedIn"))) {
+			signIn();
+			return;
+		}
+		show(h("p", { class: "error" }, message(error)));
+		return;
+	}
+	tenant = me.tenant ?? undefined;
+	if (me.role === "provider") {
+		const all = await tenants.List();
+		tenant = all?.[0];
+		fillTenants(all ?? []);
+	}
+	start();
+}
+
+function status(text: string): void {
+	$("status").textContent = text;
+}
+
+function show(...content: Node[]): void {
+	$("main").replaceChildren(...content);
+}
+
+function signIn(): void {
+	$("tabs").replaceChildren();
+	$("who").textContent = "";
+	const login = h("input", { id: "login", autocomplete: "username", required: true, placeholder: "alice@acme, or admin" });
+	const password = h("input", { id: "password", type: "password", autocomplete: "current-password", required: true });
+	const error = h("p", { class: "error" });
+	const form = h("form", { class: "card" },
+		h("h1", {}, "Sign in"),
+		h("p", { class: "muted" }, "comms-pbx at " + clientsURL),
+		h("label", { for: "login" }, "Login"), login,
+		h("label", { for: "password" }, "Password"), password,
+		error,
+		h("button", { type: "submit", class: "primary" }, "Sign in"));
+	form.addEventListener("submit", async (event) => {
+		event.preventDefault();
+		error.textContent = "";
+		try {
+			const signed = await auth.SignIn({ login: login.value, password: password.value, client: "web: " + navigator.userAgent.slice(0, 150) });
+			localStorage.setItem(tokenKey(), signed.token);
+			await open(signed.token);
+		} catch (e) {
+			error.textContent = message(e);
+		}
+	});
+	show(form);
+	login.focus();
+}
+
+$("signout").addEventListener("click", async () => {
+	try {
+		await auth.SignOut();
+	} catch {
+		// signed out all the same
+	}
+	localStorage.removeItem(tokenKey());
+	await open("");
+});
+
+function fillTenants(all: api.Tenant[]): void {
+	const select = $<HTMLSelectElement>("tenant");
+	select.replaceChildren(...all.map((t) => h("option", { value: t.id, selected: t.id === tenant?.id }, t.slug + " · " + t.name)));
+	$("tenant-box").hidden = all.length === 0;
+}
+
+$("tenant").addEventListener("change", async () => {
+	const all = (await tenants.List()) ?? [];
+	tenant = all.find((t) => t.id === $<HTMLSelectElement>("tenant").value);
+	showWho();
+	refresh();
+});
+
+// --- the pages ----------------------------------------------------------------
+
+interface Page {
+	title: string;
+	element: HTMLElement;
+	refresh(): Promise<void>;
+}
+
+let pages: Page[] = [];
+let shown = 0;
+
+function start(): void {
+	const staff = ["provider", "admin", "operator"].includes(me.role);
+	pages = [];
+	if (staff) pages.push(objectsPage(), checkPage(), tracePage(), usersPage());
+	if (me.role === "provider" || me.role === "admin") pages.push(auditPage());
+	if (me.role === "provider") pages.push(tenantsPage());
+	if (!me.local) pages.push(mePage());
+	$("signout").hidden = !!me.local;
+	$("tabs").replaceChildren(...pages.map((page, index) => h("button", { type: "button", role: "tab", "aria-selected": index === 0 ? "true" : "false", click: () => select(index) }, page.title)));
+	showWho();
+	select(0);
+	system.Info().then((info) => status(`connected · pbxd ${info.version}`)).catch(() => {});
+}
+
+function showWho(): void {
+	let who = me.local ? "the local administrator" : me.user!.username + (me.tenant ? "@" + me.tenant.slug : "") + " (" + me.role + ")";
+	if (!me.tenant && tenant) who += " · " + tenant.slug;
+	$("who").textContent = who;
+}
+
+function select(index: number): void {
+	shown = index;
+	[...$("tabs").children].forEach((tab, i) => tab.setAttribute("aria-selected", i === index ? "true" : "false"));
+	show(pages[index].element);
+	refresh();
+}
+
+function refresh(): void {
+	pages[shown]?.refresh().catch((error) => toast(message(error), "failure"));
+}
+
+// table is a table of rows; a row's click runs open when given.
+function table<T>(columns: string[], rows: T[], cells: (row: T) => (string | Node)[], open?: (row: T) => void): HTMLTableElement {
+	return h("table", {},
+		h("thead", {}, h("tr", {}, ...columns.map((title) => h("th", {}, title)))),
+		h("tbody", {}, ...rows.map((row) => {
+			const tr = h("tr", open ? { class: "clickable", tabindex: "0" } : {}, ...cells(row).map((cell) => h("td", {}, cell)));
+			if (open) {
+				tr.addEventListener("click", () => open(row));
+				tr.addEventListener("keydown", (event) => { if (event.key === "Enter") open(row); });
+			}
+			return tr;
+		})));
+}
+
+// --- the dialog ---------------------------------------------------------------
+
+interface DialogButton {
+	label: string;
+	kind?: "primary" | "danger";
+	// run does the button's work; the dialog closes unless it returns false.
+	run?: () => Promise<boolean | void> | boolean | void;
+}
+
+function dialog(title: string, body: Node, buttons: DialogButton[]): void {
+	const element = $<HTMLDialogElement>("dialog");
+	$("dialog-title").textContent = title;
+	$("dialog-body").replaceChildren(body);
+	const error = $("dialog-error");
+	error.textContent = "";
+	$("dialog-buttons").replaceChildren(...buttons.map((button) => {
+		const b = h("button", { type: "button", class: button.kind ?? "" }, button.label);
+		b.addEventListener("click", async () => {
+			error.textContent = "";
+			try {
+				if ((await button.run?.()) !== false) element.close();
+			} catch (e) {
+				error.textContent = message(e);
+			}
+		});
+		return b;
+	}));
+	element.showModal();
+}
+
+function fields(...rows: [string, HTMLElement][]): HTMLFormElement {
+	const form = h("form", { class: "fields" });
+	for (const [label, field] of rows) {
+		if (!field.id) field.id = "f-" + label.toLowerCase().replace(/\W+/g, "-");
+		form.append(h("label", { for: field.id }, label), field);
+	}
+	return form;
+}
+
+// --- PBX: the objects -----------------------------------------------------------
+
+const kindTitles: Record<string, string> = {
+	extension: "Extensions", device: "Devices", ringgroup: "Ring groups", ivr: "IVRs", timecondition: "Time conditions",
+	schedule: "Schedules", announcement: "Announcements", voicemail: "Voicemail", prompt: "Prompts", httplookup: "HTTP lookups",
+	program: "Programs", trunk: "Trunks", did: "DIDs", inbound: "Inbound routes", outbound: "Outbound routes", cos: "Classes of service",
+};
+const kinds = Object.keys(kindTitles);
+
+const templates: Record<string, unknown> = {
+	extension: { kind: "extension", name: "", number: "", extension: { voicemailId: "" } },
+	device: { kind: "device", name: "", device: { extensionId: "", type: "phone", mac: "", location: "" } },
+	ringgroup: { kind: "ringgroup", name: "", number: "", ringgroup: { strategy: "all", members: [{ extensionId: "" }], onNoAnswer: { kind: "voicemail", id: "" } } },
+	ivr: { kind: "ivr", name: "", ivr: { greetingId: "", directDial: true, options: [{ digits: "1", destination: { kind: "extension", id: "" } }], onTimeout: { kind: "hangup" }, onInvalid: { kind: "hangup" } } },
+	timecondition: { kind: "timecondition", name: "", timecondition: { scheduleId: "", open: { kind: "ivr", id: "" }, closed: { kind: "voicemail", id: "" } } },
+	schedule: { kind: "schedule", name: "", schedule: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, weekly: [{ days: ["mon", "tue", "wed", "thu", "fri"], from: "09:00", to: "17:00" }], closed: [] } },
+	announcement: { kind: "announcement", name: "", announcement: { promptId: "", then: { kind: "hangup" } } },
+	voicemail: { kind: "voicemail", name: "", voicemail: { pin: "", email: "", attach: true } },
+	prompt: { kind: "prompt", name: "", prompt: { language: "en", text: "" } },
+	httplookup: { kind: "httplookup", name: "", httplookup: { url: "https://", results: [], default: { kind: "hangup" }, onError: { kind: "hangup" } } },
+	program: { kind: "program", name: "", program: { program: "", onReturn: { kind: "hangup" }, onError: { kind: "hangup" } } },
+	trunk: { kind: "trunk", name: "", trunk: { mode: "register", host: "", transport: "udp", username: "", secret: "", numberFormat: "e164" } },
+	did: { kind: "did", name: "", number: "+1", did: { trunkId: "" } },
+	inbound: { kind: "inbound", name: "", inbound: { didId: "", destination: { kind: "timecondition", id: "" } } },
+	outbound: { kind: "outbound", name: "", outbound: { order: 1, category: "national", trunkIds: [""], patterns: [{ prefix: "9", match: "NXXNXXXXXX", prepend: "+1" }] } },
+	cos: { kind: "cos", name: "", cos: { allowed: ["local", "national", "mobile"] } },
+};
+
+function objectsPage(): Page {
+	const editing = me.role === "provider" || me.role === "admin";
+	let kind = "extension";
+	let all: api.Object[] = [];
+	const side = h("div", { class: "kinds" });
+	const content = h("div");
+	const element = h("div", { class: "split" }, side, content);
+
+	const name = (id?: string) => {
+		const o = all.find((x) => x.id === id);
+		return o ? (o.number ? o.number + " " : "") + o.name : id ?? "";
+	};
+	const destination = (d?: api.Destination) =>
+		!d?.kind ? "-" : d.kind === "hangup" ? "hang up" : d.kind === "external" ? "out to " + d.number : d.kind + " " + name(d.id);
+	const details = (o: api.Object): string => {
+		switch (o.kind) {
+			case "extension": return [o.extension?.dnd ? "DND" : "", o.extension?.forwardAlways ? "forwarded to " + o.extension.forwardAlways : "", o.extension?.voicemailId ? "voicemail " + name(o.extension.voicemailId) : ""].filter(Boolean).join(", ");
+			case "device": return `${o.device?.type} of ${name(o.device?.extensionId)}, user ${o.device?.username}`;
+			case "trunk": return `${o.trunk?.mode} ${o.trunk?.host}:${o.trunk?.port}/${o.trunk?.transport}`;
+			case "did": return "through " + name(o.did?.trunkId);
+			case "inbound": return (o.inbound?.didId ? name(o.inbound.didId) : "any DID") + " → " + destination(o.inbound?.destination);
+			case "outbound": return `${o.outbound?.order ?? 0}. ${o.outbound?.category}: ` + (o.outbound?.patterns ?? []).map((p) => (p.prefix ?? "") + "|" + p.match).join(" ");
+			case "cos": return (o.cos?.allowed ?? []).join(", ");
+			case "ringgroup": return `${o.ringgroup?.members?.length} members, ${o.ringgroup?.strategy}, then ${destination(o.ringgroup?.onNoAnswer)}`;
+			case "ivr": return `${o.ivr?.options?.length ?? 0} options, timeout → ${destination(o.ivr?.onTimeout)}`;
+			case "schedule": return `${o.schedule?.timeZone}, ${o.schedule?.weekly?.length} hours, ${o.schedule?.closed?.length ?? 0} closed`;
+			case "timecondition": return "open → " + destination(o.timecondition?.open) + ", closed → " + destination(o.timecondition?.closed);
+			case "announcement": return name(o.announcement?.promptId) + " → " + destination(o.announcement?.then);
+			case "voicemail": return o.voicemail?.email ?? "";
+			case "prompt": return o.prompt?.text ?? "";
+			case "httplookup": return o.httplookup?.url ?? "";
+			case "program": return o.program?.program ?? "";
+		}
+		return "";
+	};
+
+	const render = () => {
+		const counts = new Map<string, number>();
+		for (const o of all) counts.set(o.kind, (counts.get(o.kind) ?? 0) + 1);
+		side.replaceChildren(...kinds.map((k) => h("button", { type: "button", "aria-current": k === kind ? "true" : "false", click: () => { kind = k; render(); } },
+			h("span", {}, kindTitles[k]), h("span", { class: "muted" }, String(counts.get(k) ?? 0)))));
+		const shown = all.filter((o) => o.kind === kind).sort((a, b) => (a.number ?? "").length - (b.number ?? "").length || (a.number ?? "").localeCompare(b.number ?? ""));
+		content.replaceChildren(
+			h("div", { class: "toolbar" }, h("h2", {}, kindTitles[kind]),
+				editing ? h("button", { type: "button", class: "primary", click: () => editor(templates[kind], "New " + kindTitles[kind].replace(/s$/, "").toLowerCase()) }, "New") : null),
+			shown.length === 0 ? h("p", { class: "muted" }, "None yet.") :
+				table(["Number", "Name", "Details", "ID"], shown,
+					(o) => [o.number ?? "", o.name + (o.disabled ? " (disabled)" : ""), details(o), h("span", { class: "id" }, o.id ?? "")],
+					(o) => editor(o, o.kind + " " + o.name, o)));
+	};
+
+	const editor = (value: unknown, title: string, existing?: api.Object) => {
+		const area = h("textarea", { spellcheck: "false", "aria-label": "The object as JSON" });
+		area.value = JSON.stringify(value, null, 2);
+		const buttons: DialogButton[] = [];
+		if (existing && editing) {
+			buttons.push({ label: "Delete", kind: "danger", run: async () => {
+				if (!confirm(`Delete ${existing.kind} "${existing.name}"?`)) return false;
+				try {
+					await config.Delete(existing.id!);
+				} catch (error) {
+					if (error instanceof RemoteError && error.is(errorCode("ErrInUse"))) {
+						const users = (await config.UsedBy(existing.id!)) ?? [];
+						throw new Error("In use by: " + users.map((u) => u.kind + " " + u.name).join(", "));
+					}
+					throw error;
+				}
+				toast("Deleted " + existing.name, "success");
+			} });
+		}
+		if (existing) {
+			buttons.push({ label: "Used by", run: async () => {
+				const users = (await config.UsedBy(existing.id!)) ?? [];
+				toast(users.length ? "Used by: " + users.map((u) => u.kind + " " + u.name).join(", ") : "Nothing points at it.");
+				return false;
+			} });
+		}
+		buttons.push({ label: editing ? "Cancel" : "Close" });
+		if (editing) {
+			buttons.push({ label: "Save", kind: "primary", run: async () => {
+				let object: api.Object;
+				try {
+					object = JSON.parse(area.value);
+				} catch (error) {
+					throw new Error("JSON: " + message(error));
+				}
+				object.tenantId ||= tenant?.id ?? "";
+				const kept = await config.Put(object);
+				toast("Saved " + kept.kind + " " + kept.name, "success");
+			} });
+		}
+		dialog(title, area, buttons);
+		area.focus();
+	};
+
+	return {
+		title: "PBX", element, refresh: async () => {
+			if (!tenant) { content.replaceChildren(h("p", { class: "muted" }, "No tenant yet: add one in Tenants.")); return; }
+			all = (await config.List({ tenantId: tenant.id })) ?? [];
+			render();
+		},
+	};
+}
+
+// --- Check and Trace --------------------------------------------------------------
+
+function checkPage(): Page {
+	const element = h("div");
+	return {
+		title: "Check", element, refresh: async () => {
+			if (!tenant) return;
+			const problems = (await config.Check(tenant.id)) ?? [];
+			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, problems.length ? `${problems.length} problem(s)` : "No problems")),
+				problems.length ? table(["", "Problem"], problems, (p) => [h("span", { class: "sev-" + p.severity }, p.severity), p.message]) :
+					h("p", { class: "muted" }, "Every call has somewhere to go."));
+		},
+	};
+}
+
+function tracePage(): Page {
+	const to = h("input", { required: true, placeholder: "+12125550100, or a number an extension dials" });
+	const from = h("input", { placeholder: "the caller's number" });
+	const extension = h("input", { placeholder: "the calling extension's number, for a call from inside" });
+	const at = h("input", { type: "datetime-local" });
+	const digits = h("input", { placeholder: "what the caller presses at menus: 1,201" });
+	const answer = h("input", { type: "checkbox" });
+	const result = h("div");
+	const form = fields(["To", to], ["From", from], ["Extension", extension], ["At", at], ["Presses", digits], ["Phones answer", answer]);
+	form.append(h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Trace")));
+	form.addEventListener("submit", async (event) => {
+		event.preventDefault();
+		try {
+			const input: api.TraceInput = { tenantId: tenant?.id ?? "", to: to.value.trim(), from: from.value.trim(), answer: answer.checked };
+			if (at.value) input.at = new Date(at.value).toISOString();
+			if (digits.value.trim()) input.digits = digits.value.split(",").map((d) => d.trim());
+			if (extension.value.trim()) {
+				const found = ((await config.List({ tenantId: input.tenantId, kind: "extension" })) ?? []).find((o) => o.number === extension.value.trim());
+				if (!found) throw new Error("No extension " + extension.value.trim());
+				input.extensionId = found.id;
+			}
+			const trace = await config.Trace(input);
+			result.replaceChildren(h("h2", {}, "→ " + trace.end),
+				table(["", "Where", "", "What happens"], (trace.steps ?? []).map((step, i) => ({ step, i })), ({ step, i }) => [String(i + 1), step.kind, step.name ?? "", step.detail]));
+			result.querySelector("table")?.classList.add("trace");
+		} catch (error) {
+			toast(message(error), "failure");
+		}
+	});
+	const element = h("div", {}, h("div", { class: "toolbar" }, h("h2", {}, "What would a call do?")), form, result);
+	return { title: "Trace", element, refresh: async () => {} };
+}
+
+// --- Users, Audit, Tenants ------------------------------------------------------------
+
+function usersPage(): Page {
+	const element = h("div");
+	const managing = me.role === "provider" || me.role === "admin";
+	const roles = () => (tenant ? ["user", "operator", "admin"] : ["provider"]);
+	const select = (options: string[], value: string) => h("select", {}, ...options.map((o) => h("option", { value: o, selected: o === value }, o)));
+
+	const create = () => {
+		const username = h("input", { required: true }), name = h("input"), email = h("input", { type: "email" });
+		const role = select(roles(), roles()[0]), password = h("input", { type: "password", placeholder: "10 characters at least" });
+		dialog("New user", fields(["User name", username], ["Name", name], ["E-mail", email], ["Role", role], ["Password", password]), [
+			{ label: "Cancel" },
+			{ label: "Add", kind: "primary", run: async () => {
+				await users.Create({ tenantId: tenant?.id, username: username.value, displayName: name.value, email: email.value, role: role.value, password: password.value });
+			} },
+		]);
+	};
+	const edit = (user: api.User) => {
+		const name = h("input"), email = h("input", { type: "email" }), role = select(roles(), user.role), disabled = h("input", { type: "checkbox" });
+		name.value = user.displayName ?? "";
+		email.value = user.email ?? "";
+		disabled.checked = !!user.disabled;
+		const password = h("input", { type: "password", placeholder: "leave empty to keep it" });
+		dialog("User " + user.username, fields(["Name", name], ["E-mail", email], ["Role", role], ["Disabled", disabled], ["New password", password]), [
+			{ label: "Delete", kind: "danger", run: async () => {
+				if (!confirm("Delete user " + user.username + "?")) return false;
+				await users.Delete(user.id);
+			} },
+			{ label: "Cancel" },
+			{ label: "Save", kind: "primary", run: async () => {
+				await users.Update({ ...user, displayName: name.value, email: email.value, role: role.value, disabled: disabled.checked });
+				if (password.value) await users.SetPassword({ userId: user.id, password: password.value });
+			} },
+		]);
+	};
+	return {
+		title: "Users", element, refresh: async () => {
+			const list = (await users.List(tenant?.id ?? "")) ?? [];
+			element.replaceChildren(
+				h("div", { class: "toolbar" }, h("h2", {}, tenant ? "Users of " + tenant.slug : "Providers"),
+					managing ? h("button", { type: "button", class: "primary", click: create }, "New") : null),
+				table(["User", "Role", "Name", "E-mail", ""], list, (u) => [u.username, u.role, u.displayName ?? "", u.email ?? "", u.disabled ? "disabled" : ""],
+					managing ? edit : undefined));
+		},
+	};
+}
+
+function auditPage(): Page {
+	const element = h("div");
+	return {
+		title: "Audit", element, refresh: async () => {
+			const entries = (await audit.List({ tenantId: me.role === "provider" ? "" : tenant?.id, limit: 500 })) ?? [];
+			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, "Audit")),
+				table(["When", "Who", "Did", "To", ""], entries, (e) => [new Date(e.at).toLocaleString(), e.actor, e.action, e.object, e.detail ?? ""]));
+		},
+	};
+}
+
+function tenantsPage(): Page {
+	const element = h("div");
+	const create = () => {
+		const slug = h("input", { required: true, placeholder: "acme: in logins (alice@acme) and SIP domains" }), name = h("input", { required: true });
+		dialog("New tenant", fields(["Slug", slug], ["Name", name]), [
+			{ label: "Cancel" },
+			{ label: "Add", kind: "primary", run: async () => {
+				const made = await tenants.Create({ slug: slug.value, name: name.value });
+				tenant ??= made;
+				fillTenants((await tenants.List()) ?? []);
+				showWho();
+			} },
+		]);
+	};
+	const edit = (t: api.Tenant) => {
+		const name = h("input"), disabled = h("input", { type: "checkbox" });
+		name.value = t.name;
+		disabled.checked = !!t.disabled;
+		dialog("Tenant " + t.slug, fields(["Name", name], ["Disabled", disabled]), [
+			{ label: "Delete", kind: "danger", run: async () => {
+				if (prompt(`Delete tenant ${t.slug} and everything it owns? Type its slug to confirm.`) !== t.slug) return false;
+				await tenants.Delete(t.id);
+				const all = (await tenants.List()) ?? [];
+				if (tenant?.id === t.id) tenant = all[0];
+				fillTenants(all);
+				showWho();
+			} },
+			{ label: "Cancel" },
+			{ label: "Save", kind: "primary", run: async () => { await tenants.Update({ ...t, name: name.value, disabled: disabled.checked }); } },
+		]);
+	};
+	return {
+		title: "Tenants", element, refresh: async () => {
+			const list = (await tenants.List()) ?? [];
+			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, "Tenants"), h("button", { type: "button", class: "primary", click: create }, "New")),
+				table(["Slug", "Name", "Created", ""], list, (t) => [t.slug, t.name, new Date(t.created).toLocaleDateString(), t.disabled ? "disabled" : ""], edit));
+		},
+	};
+}
+
+// --- Me -----------------------------------------------------------------------------
+
+function mePage(): Page {
+	const element = h("div");
+	return {
+		title: "Me", element, refresh: async () => {
+			const mine = (await config.List({ tenantId: tenant?.id ?? "" })) ?? [];
+			const extension = mine.find((o) => o.kind === "extension" && o.extension?.userId === me.user?.id);
+			const voicemail = mine.find((o) => o.id === extension?.extension?.voicemailId);
+			const password = h("button", { type: "button", click: changePassword }, "Change password…");
+			if (!extension) {
+				element.replaceChildren(h("h2", {}, link()), h("p", { class: "muted" }, "You have no extension yet."), password);
+				return;
+			}
+			const e = extension.extension!;
+			const dnd = h("input", { type: "checkbox" }), always = h("input"), busy = h("input"), noAnswer = h("input");
+			const pin = h("input", { inputmode: "numeric", placeholder: "4 to 10 digits" });
+			dnd.checked = !!e.dnd;
+			always.value = e.forwardAlways ?? "";
+			busy.value = e.forwardBusy ?? "";
+			noAnswer.value = e.forwardNoAnswer ?? "";
+			pin.value = voicemail?.voicemail?.pin ?? "";
+			const rows: [string, HTMLElement][] = [["Do not disturb", dnd], ["Forward all calls to", always], ["Forward when busy", busy], ["Forward unanswered", noAnswer]];
+			if (voicemail) rows.push(["Voicemail PIN", pin]);
+			const form = fields(...rows);
+			form.append(h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Save"), password));
+			form.addEventListener("submit", async (event) => {
+				event.preventDefault();
+				try {
+					await config.Put({ ...extension, extension: { ...e, dnd: dnd.checked, forwardAlways: always.value.trim(), forwardBusy: busy.value.trim(), forwardNoAnswer: noAnswer.value.trim() } });
+					if (voicemail && pin.value !== (voicemail.voicemail?.pin ?? "")) await config.Put({ ...voicemail, voicemail: { ...voicemail.voicemail!, pin: pin.value } });
+					toast("Saved", "success");
+				} catch (error) {
+					toast(message(error), "failure");
+				}
+			});
+			element.replaceChildren(h("h2", {}, "Extension " + extension.number + " · " + extension.name), form);
+		},
+	};
+	function link(): string {
+		return me.user ? me.user.displayName || me.user.username : "";
+	}
+	function changePassword(): void {
+		const old = h("input", { type: "password", autocomplete: "current-password" }), fresh = h("input", { type: "password", autocomplete: "new-password", placeholder: "10 characters at least" });
+		dialog("Change password", fields(["Current password", old], ["New password", fresh]), [
+			{ label: "Cancel" },
+			{ label: "Change", kind: "primary", run: async () => { await auth.ChangePassword({ old: old.value, new: fresh.value }); toast("Password changed; your other sessions ended", "success"); } },
+		]);
+	}
+}
+
+boot();

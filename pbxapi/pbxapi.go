@@ -11,7 +11,7 @@
 //
 // A client on pbxd's Unix socket presenting nothing is the machine's own
 // administrator and acts as a provider. Elsewhere a client connects
-// without a token, calls Session.SignIn, and connects again with the token
+// without a token, calls Auth.SignIn, and connects again with the token
 // it got.
 //
 // The stubs are generated beside this file:
@@ -27,7 +27,8 @@ import (
 	"goframework.io/app-spec/protocol"
 )
 
-//go:generate go run goframework.io/app-plugin/stub Session System Tenants Users Audit
+//go:generate go run goframework.io/app-plugin/stub Auth System Tenants Users Audit
+//go:generate go run goframework.io/app-plugin/stub -typescript ../wui/web/src/pbxapi.ts -client app-client-typescript -events Config=Events Auth System Tenants Users Audit Config
 
 // Version is the API's version.
 const Version = "0.1.0"
@@ -66,8 +67,10 @@ const (
 	RoleUser     = "user"
 )
 
-// Session is signing in and out, and who the caller is.
-type Session interface {
+// Auth is signing in and out, and who the caller is. (Not "Session": the
+// TypeScript stubs import app-client-typescript's Session under that name,
+// goframework-gaps.md #12.)
+type Auth interface {
 	// SignIn checks a login and password and returns a token to connect
 	// with. Anyone may call it.
 	SignIn(ctx context.Context, in SignInInput) (SignedIn, error)

@@ -18,7 +18,7 @@ func TestConfigRoles(t *testing.T) {
 	bob := must(local.users.Create(ctx, pbxapi.UserInput{TenantID: acme.ID, Username: "bob", Role: pbxapi.RoleUser, Password: password}))
 	anonymous := must(connect(t, pbx.network, ""))
 	as := func(login string) apis {
-		signed := must(anonymous.session.SignIn(ctx, pbxapi.SignInInput{Login: login, Password: password}))
+		signed := must(anonymous.auth.SignIn(ctx, pbxapi.SignInInput{Login: login, Password: password}))
 		return must(connect(t, pbx.network, signed.Token))
 	}
 	alice, olga, bobAPIs := as("alice@acme"), as("olga@acme"), as("bob@acme")
