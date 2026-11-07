@@ -3,6 +3,7 @@ package guard
 import (
 	"net/netip"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -67,4 +68,37 @@ func TestBounded(t *testing.T) {
 	if len(g.sources) > 50 {
 		t.Fatalf("%d sources kept, at most 50", len(g.sources))
 	}
+}
+
+func TestAdmit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		office := netip.MustParsePrefix("10.0.0.0/8")
+		g := New(Settings{Rate: 10, Burst: 5, Failures: 1, Allow: []netip.Prefix{office}})
+		flood, phone, desk := netip.MustParseAddr("198.51.100.7"), netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("10.1.2.3")
+		admitted := 0
+		for range 50 {
+			if g.Admit(flood) {
+				admitted++
+			}
+		}
+		if admitted != 5 {
+			t.Fatalf("a burst of 50 at once: %d admitted, want the burst of 5", admitted)
+		}
+		if !g.Admit(phone) {
+			t.Fatal("another source held to the flood's rate")
+		}
+		time.Sleep(time.Second)
+		if !g.Admit(flood) {
+			t.Fatal("the rate refilled a second later, and refused")
+		}
+		for range 50 {
+			if !g.Admit(desk) {
+				t.Fatal("an allowed network limited")
+			}
+		}
+		g.Failed(phone, "a wrong password")
+		if g.Admit(phone) {
+			t.Fatal("a banned source admitted")
+		}
+	})
 }

@@ -284,16 +284,16 @@ Research §9 Q8–Q14 (provisioning, regions, prompts, AI, comms-chat-team
 integration, fax/video, HA) and D8's advanced contact-centre features are
 pinned in [../todo](../todo), each with the proposal made in the review.
 
-## Progress (2026-11-03)
+## Progress (2026-11-07)
 
 Against D12's build plan:
 
 | Step | State |
 | --- | --- |
 | 1. Foundations | done: pbxd, store (SQLite, migrations), tenants, users, four roles, sessions, audit log, pbxapi over goframework's protocol, pbxctl |
-| 2. SIP core | goframework.io's networking-sip (D13): designed in its telephony.md, wave 1; pbxd's side ready: tenants by SIP domain, credentials, the location service, the guard |
-| 3. Media core | goframework.io's networking-rtp, codecs-audio-g711, audio-dsp (D13), wave 1 |
-| 4. First calls | the call engine (D14) runs calls against legs; waits for SIP legs |
+| 2. SIP core | done on goframework.io's networking-sip (D13; internal/sipserver): registration to the tenant's domain over UDP, TCP, TLS and WebSocket, digest (SHA-256 and MD5, or one per device), each binding with its flow and dropped with its connection, qualify by OPTIONS each minute, bans and per-source rates in the guard; tested on siptest's network and live over UDP and TCP (TLS and WSS listeners configured, not yet tried against a phone) |
+| 3. Media core | next: goframework.io's networking-rtp, codecs-audio-g711, -cn, audio-dsp, codecs-container-wav are built (D13) |
+| 4. First calls | the call engine (D14) runs calls against legs; SIP legs next (networking-sip's dialogs); INVITEs are answered 480 until then |
 | 5. Outside world and call flow | the configuration: done (every object kind, Check, Trace, HTTP lookup service); trunks' registration waits for SIP |
 | 6. TUI | done, without the softphone (needs SIP, RTP, system-audio) |
 | 7. WUI | done, without the browser phone (needs WebRTC) |

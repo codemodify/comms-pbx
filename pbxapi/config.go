@@ -190,11 +190,22 @@ type Device struct {
 	// empty.
 	AllowFrom   []string `json:"allowFrom,omitempty"`
 	MaxContacts int      `json:"maxContacts,omitempty"`
+	// Digest is how its password is checked: DigestAny (SHA-256 and MD5
+	// offered, the strongest first), DigestMD5 for phones that give up at
+	// SHA-256 instead of skipping it (baresip 1.1.0), DigestSHA256.
+	Digest string `json:"digest,omitempty"`
 	// Location is where it is, for emergency calls (RAY BAUM's dispatchable
 	// location): "100 Main St, floor 2, room 210".
 	Location          string `json:"location,omitempty"`
 	EmergencyCallerID string `json:"emergencyCallerId,omitempty"`
 }
+
+// Device digest algorithms.
+const (
+	DigestAny    = ""
+	DigestMD5    = "md5"
+	DigestSHA256 = "sha-256"
+)
 
 // Device types.
 const (

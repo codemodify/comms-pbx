@@ -24,6 +24,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/codemodify/comms-pbx/internal/link"
 	"github.com/codemodify/comms-pbx/pbxapi"
 	client "goframework.io/app-plugin/client"
 	"goframework.io/app-spec/protocol"
@@ -769,7 +770,7 @@ func registrations(thisRef *ctl, invocation *cliflags.Invocation) error {
 			fmt.Fprintln(w, "no device is registered")
 		}
 		for _, r := range list {
-			fmt.Fprintf(w, "%s\t%s\t%s/%s\t%s\tuntil %s\n", r.DeviceID, r.Contact, r.Source, r.Transport, r.UserAgent, r.Expires.Local().Format(time.TimeOnly))
+			fmt.Fprintf(w, "%s\t%s\t%s/%s\t%s\t%s\tuntil %s\n", r.DeviceID, r.Contact, r.Source, r.Transport, r.UserAgent, cmp.Or(link.Reach(r), "-"), r.Expires.Local().Format(time.TimeOnly))
 		}
 	})
 }

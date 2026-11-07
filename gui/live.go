@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codemodify/comms-pbx/internal/link"
 	"github.com/codemodify/comms-pbx/pbxapi"
 	widgets "goframework.io/desktop-ui-widgets"
 )
@@ -74,12 +75,12 @@ func newPhones(g *gui) page {
 	var registrations []pbxapi.Registration
 	names := map[string]string{}
 	title := widgets.NewLabel("Phones")
-	table := widgets.NewTableView(columns("Device", "From", "", "Phone", "Until"), 0, func(row, col int) string {
+	table := widgets.NewTableView(columns("Device", "From", "", "Phone", "Answers", "Until"), 0, func(row, col int) string {
 		if row >= len(registrations) {
 			return ""
 		}
 		r := registrations[row]
-		return [...]string{names[r.DeviceID], r.Source, r.Transport, r.UserAgent, r.Expires.Local().Format(time.TimeOnly)}[col]
+		return [...]string{names[r.DeviceID], r.Source, r.Transport, r.UserAgent, link.Reach(r), r.Expires.Local().Format(time.TimeOnly)}[col]
 	}, nil)
 	refresh := func() {
 		tenantID := g.tenant.ID

@@ -29,3 +29,16 @@ func TestAssigned(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestReach(t *testing.T) {
+	for want, r := range map[string]pbxapi.Registration{
+		"":          {},
+		"12 ms":     {Status: pbxapi.StatusReachable, RoundTripMs: 12.4},
+		"<1 ms":     {Status: pbxapi.StatusReachable, RoundTripMs: 0.3},
+		"no answer": {Status: pbxapi.StatusUnreachable},
+	} {
+		if got := Reach(r); got != want {
+			t.Errorf("%+v: %q, want %q", r, got, want)
+		}
+	}
+}

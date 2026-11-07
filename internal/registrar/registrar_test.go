@@ -29,12 +29,12 @@ func TestDomains(t *testing.T) {
 
 func TestDirectory(t *testing.T) {
 	dir := NewDirectory()
-	dir.Load("acme", []pbxapi.Object{
+	dir.Load("acme", "acme", []pbxapi.Object{
 		{ID: "d1", TenantID: "acme", Kind: pbxapi.KindDevice, Device: &pbxapi.Device{ExtensionID: "e1", Username: "Alice201", Secret: "s1", AllowFrom: []string{"10.0.0.0/8"}}},
 		{ID: "d2", TenantID: "acme", Kind: pbxapi.KindDevice, Disabled: true, Device: &pbxapi.Device{ExtensionID: "e2", Username: "bob", Secret: "s2"}},
 		{ID: "x", TenantID: "acme", Kind: pbxapi.KindExtension, Extension: &pbxapi.Extension{}},
 	})
-	dir.Load("globex", []pbxapi.Object{{ID: "d3", TenantID: "globex", Kind: pbxapi.KindDevice, Device: &pbxapi.Device{ExtensionID: "e3", Username: "alice201", Secret: "s3"}}})
+	dir.Load("globex", "globex", []pbxapi.Object{{ID: "d3", TenantID: "globex", Kind: pbxapi.KindDevice, Device: &pbxapi.Device{ExtensionID: "e3", Username: "alice201", Secret: "s3"}}})
 	c, err := dir.Lookup("acme", "alice201")
 	if err != nil || c.Secret != "s1" || c.DeviceID != "d1" || c.MaxContacts != 1 {
 		t.Fatalf("acme alice201 = %+v, %v", c, err)
@@ -97,5 +97,54 @@ func TestLocation(t *testing.T) {
 	l.Expire()
 	if len(l.Device("d1")) != 0 {
 		t.Fatal("an expired binding stayed")
+	}
+}
+
+func TestQualified(t *testing.T) {
+	now := time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC)
+	l := NewLocation()
+	l.now = func() time.Time { return now }
+	b := Binding{TenantID: "acme", DeviceID: "d1", Contact: "sip:a@192.0.2.10", Flow: "f1", Transport: "tcp", Expires: now.Add(time.Hour)}
+	l.Register(b, 1)
+	if !l.Qualified("d1", b.Contact, true, 20*time.Millisecond) || l.Qualified("d1", b.Contact, true, 30*time.Millisecond) {
+		t.Fatal("Qualified's change: the first answer is one, the same again is not")
+	}
+	// a refresh over the same flow keeps what qualifying found
+	b.Expires = now.Add(2 * time.Hour)
+	if got := l.Register(b, 1); !got[0].Reachable || got[0].RoundTrip != 30*time.Millisecond {
+		t.Fatalf("refreshed: %+v", got[0])
+	}
+	if !l.Qualified("d1", b.Contact, false, 0) {
+		t.Fatal("reachable to not: a change")
+	}
+	if all := l.All(); len(all) != 1 || all[0].Reachable {
+		t.Fatalf("All: %+v", all)
+	}
+	if tenants := l.FlowClosed("f1"); len(tenants) != 1 || tenants[0] != "acme" || len(l.Device("d1")) != 0 {
+		t.Fatalf("FlowClosed: %v, %+v", tenants, l.Device("d1"))
+	}
+	l.Register(Binding{TenantID: "globex", DeviceID: "d2", Contact: "sip:b@192.0.2.11", Expires: now.Add(time.Minute)}, 1)
+	now = now.Add(2 * time.Minute)
+	if tenants := l.Expire(); len(tenants) != 1 || tenants[0] != "globex" {
+		t.Fatalf("Expire: %v", tenants)
+	}
+	if tenants := l.Expire(); len(tenants) != 0 {
+		t.Fatalf("Expire again: %v", tenants)
+	}
+}
+
+func TestDirectoryTenants(t *testing.T) {
+	dir := NewDirectory()
+	dir.Load("t1", "Acme", nil)
+	if id, ok := dir.Tenant("acme"); !ok || id != "t1" {
+		t.Fatalf("acme: %q, %v", id, ok)
+	}
+	dir.Load("t1", "acme2", nil) // a slug changed
+	if _, ok := dir.Tenant("acme"); ok {
+		t.Fatal("the old slug kept")
+	}
+	dir.Forget("t1")
+	if _, ok := dir.Tenant("acme2"); ok {
+		t.Fatal("a forgotten tenant's slug kept")
 	}
 }

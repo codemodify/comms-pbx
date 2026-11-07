@@ -21,8 +21,9 @@ design review keeps the feature out of scope.
 
 Read from goframework.io's todo.md and its modules at dbcd6f4: every gap
 this file filed is fixed. #1–#7 are built and moved to Fixed, each with
-the framework's own note on how pbxd stands on it; none is adopted yet,
-since pbxd's telephony (milestones 2–4) starts on them now:
+the framework's own note on how pbxd stands on it. pbxd's telephony
+(milestones 2–4) stands on them: #1's registration is adopted (milestone
+2, 2026-11-07), the rest comes with media and calls:
 - #1: `networking-sip` part 2 (472d5a5, then 3xx, sequential forking by
   q, INFO packages): dialogs, forking, the registrar's parts, client
   registration, SUBSCRIBE/NOTIFY, RFC 3263; tested against Asterisk 22,
@@ -183,7 +184,7 @@ here is pbxd's policy.
 
 | # | Gap | Fixed by | Checked in comms-pbx |
 | --- | --- | --- | --- |
-| 1 | No SIP stack | networking-sip d2f37cd, 472d5a5; networking-dns f76536b (NAPTR); networking-sdp 3306eb0 (built 2026-11-03 to 11-05) | not adopted yet (milestone 2). The framework's plan: sip.New with a listener per tenant; dialog.Answer per caller, dialog.NewFork to ring a user's bindings over their flows; ParseRegister and Accept with pbxd's location store; digest.Server with a per-tenant Lookup; dialog.Register for trunks; AcceptSubscription for BLF, presence and MWI; siptest for the harness |
+| 1 | No SIP stack | networking-sip d2f37cd, 472d5a5; networking-dns f76536b (NAPTR); networking-sdp 3306eb0 (built 2026-11-03 to 11-05) | registration adopted (milestone 2, 2026-11-07): internal/sipserver runs sip.New on pbxd's listeners with Incoming asking the guard (bans, and per-source rates on resilience's Limiter), digest.NewServer with a per-tenant Lookup of HA1s and AlgorithmsFor the device's choice (its note: baresip 1.1.0 and MD5), ParseRegister and Accept with pbxd's location service, each binding's flow forgotten at Observe's FlowClosed, dialog.Qualify over the flow each minute; tested on siptest's network (phones over UDP and TCP, 423, 403s, a guesser banned, MD5 alone, qualify) and live with siptest's phone on the real network. Calls, forking and subscriptions wait for milestone 4. The framework's plan for the rest: sip.New with a listener per tenant; dialog.Answer per caller, dialog.NewFork to ring a user's bindings over their flows; ParseRegister and Accept with pbxd's location store; digest.Server with a per-tenant Lookup; dialog.Register for trunks; AcceptSubscription for BLF, presence and MWI; siptest for the harness |
 | 2 | No RTP/RTCP or SRTP | networking-rtp d8da99d, 4e84097, c300746 (built 2026-11-03 to 11-05) | not adopted yet (milestone 3): rtp.NewSession per leg, keys from sdp.Negotiate, G.711 relayed by rtp.NewTranslator, prompts and hold music through one rtp.Clock, dtmf.Receiver and Sender, Stats for each leg's MOS |
 | 3 | No NAT traversal: STUN, TURN, ICE | networking-stun 75a33bf, networking-turn 85b6589, networking-ice 59e48ca, 67e2e6a | not adopted yet: ICE-lite for browsers and softphones, the full agent with STUN and TURN for the GUI's and TUI's softphones |
 | 4 | No DTLS, so no WebRTC media | networking-dtls 7e36dac, 46a0474; networking-webrtc e259559 | not adopted yet (the WUI's browser phone) |

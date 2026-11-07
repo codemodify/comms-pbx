@@ -1,8 +1,9 @@
 // Package guard is pbxd's own fail2ban (research §5): sources that fail
 // to authenticate too often in a window are banned for a while, longer
-// each time they come back; networks on the allow list never are. SIP
-// asks it before reading a request from a source and tells it of every
-// failed digest answer; the API's sign-in can too.
+// each time they come back, and each source's messages are limited to a
+// rate; networks on the allow list are never banned or limited. SIP asks
+// it before reading a message from a source and tells it of every failed
+// digest answer; the API's sign-in can too.
 package guard
 
 import (
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"goframework.io/resilience"
 )
 
 // Settings are the guard's limits; zero values take the defaults.
@@ -24,6 +27,11 @@ type Settings struct {
 	Allow []netip.Prefix
 	// MaxSources bounds what is remembered; past it the oldest failures go.
 	MaxSources int
+	// Rate is the messages a second each source may send, in bursts of up
+	// to Burst (20 and 100 by default: a phone registering, subscribing and
+	// calling stays far below); past it messages are dropped.
+	Rate  float64
+	Burst int
 }
 
 // Ban is a banned source.
@@ -42,11 +50,12 @@ type source struct {
 	lastBan  time.Time
 }
 
-// Guard keeps the failures and bans.
+// Guard keeps the failures, bans and rates.
 type Guard struct {
 	mutex    sync.Mutex
 	settings Settings
 	sources  map[netip.Addr]*source
+	rates    map[netip.Addr]*resilience.Limiter
 	now      func() time.Time
 	// OnBan is told each new ban, outside the guard's lock.
 	OnBan func(Ban)
@@ -69,7 +78,13 @@ func New(settings Settings) *Guard {
 	if settings.MaxSources <= 0 {
 		settings.MaxSources = 100_000
 	}
-	return &Guard{settings: settings, sources: map[netip.Addr]*source{}, now: time.Now}
+	if settings.Rate <= 0 {
+		settings.Rate = 20
+	}
+	if settings.Burst <= 0 {
+		settings.Burst = 100
+	}
+	return &Guard{settings: settings, sources: map[netip.Addr]*source{}, rates: map[netip.Addr]*resilience.Limiter{}, now: time.Now}
 }
 
 func (thisRef *Guard) allowed(address netip.Addr) bool {
@@ -83,6 +98,46 @@ func (thisRef *Guard) Banned(address netip.Addr) bool {
 	defer thisRef.mutex.Unlock()
 	s := thisRef.sources[address]
 	return s != nil && thisRef.now().Before(s.until)
+}
+
+// Admit says whether a message from address is read: the source is not
+// banned and within its rate.
+func (thisRef *Guard) Admit(address netip.Addr) bool {
+	address = address.Unmap()
+	if thisRef.allowed(address) {
+		return true
+	}
+	thisRef.mutex.Lock()
+	if s := thisRef.sources[address]; s != nil && thisRef.now().Before(s.until) {
+		thisRef.mutex.Unlock()
+		return false
+	}
+	limiter := thisRef.rates[address]
+	if limiter == nil {
+		if len(thisRef.rates) >= thisRef.settings.MaxSources {
+			thisRef.forgetIdle()
+		}
+		limiter = resilience.NewLimiter(thisRef.settings.Rate, thisRef.settings.Burst)
+		thisRef.rates[address] = limiter
+	}
+	thisRef.mutex.Unlock()
+	return limiter.Allow()
+}
+
+// forgetIdle drops the limiters of sources quiet long enough to have their
+// whole burst again, or else one at random.
+func (thisRef *Guard) forgetIdle() {
+	for address, limiter := range thisRef.rates {
+		if limiter.Tokens() >= float64(thisRef.settings.Burst) {
+			delete(thisRef.rates, address)
+		}
+	}
+	for address := range thisRef.rates {
+		if len(thisRef.rates) < thisRef.settings.MaxSources {
+			break
+		}
+		delete(thisRef.rates, address)
+	}
 }
 
 // Failed counts a failure from address, banning it at the limit; it

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codemodify/comms-pbx/internal/link"
 	"github.com/codemodify/comms-pbx/pbxapi"
 	ui "goframework.io/terminal-ui"
 	widgets "goframework.io/terminal-ui-widgets"
@@ -88,7 +89,7 @@ func newPhones(t *tui) page {
 	var registrations []pbxapi.Registration
 	names := map[string]string{}
 	table := widgets.NewTable([]widgets.Column{{Title: "Device", Width: ui.Fill(2)}, {Title: "From", Width: ui.Fill(1)},
-		{Title: "", Width: ui.Cells(5)}, {Title: "Phone", Width: ui.Fill(2)}, {Title: "Until", Width: ui.Cells(9)}}, 0,
+		{Title: "", Width: ui.Cells(5)}, {Title: "Phone", Width: ui.Fill(2)}, {Title: "Answers", Width: ui.Cells(10)}, {Title: "Until", Width: ui.Cells(9)}}, 0,
 		func(row, column int) string {
 			if row >= len(registrations) {
 				return ""
@@ -103,6 +104,8 @@ func newPhones(t *tui) page {
 				return r.Transport
 			case 3:
 				return r.UserAgent
+			case 4:
+				return link.Reach(r)
 			}
 			return r.Expires.Local().Format(time.TimeOnly)
 		})

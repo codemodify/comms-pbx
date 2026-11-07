@@ -356,6 +356,12 @@ func normalizeDevice(d *pbxapi.Device) error {
 	default:
 		return invalid("device type %q: phone, softphone or webrtc", d.Type)
 	}
+	d.Digest = strings.ToLower(d.Digest)
+	switch d.Digest {
+	case pbxapi.DigestAny, pbxapi.DigestMD5, pbxapi.DigestSHA256:
+	default:
+		return invalid("digest %q: md5, sha-256, or empty for both", d.Digest)
+	}
 	if d.MAC != "" {
 		mac, err := net.ParseMAC(d.MAC)
 		if err != nil {

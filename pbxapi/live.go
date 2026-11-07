@@ -29,7 +29,18 @@ type Registration struct {
 	UserAgent   string    `json:"userAgent,omitempty"`
 	Registered  time.Time `json:"registered"`
 	Expires     time.Time `json:"expires"`
+	// Status is what pbxd's last OPTIONS to the contact found:
+	// StatusReachable, StatusUnreachable, or "" before the first.
+	Status string `json:"status,omitempty"`
+	// RoundTripMs is how long its answer took, in milliseconds.
+	RoundTripMs float64 `json:"roundTripMs,omitempty"`
 }
+
+// Registration statuses.
+const (
+	StatusReachable   = "reachable"
+	StatusUnreachable = "unreachable"
+)
 
 // Ban is a source banned until a time.
 type Ban struct {

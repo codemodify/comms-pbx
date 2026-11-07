@@ -623,6 +623,15 @@ function callsPage(): Page {
 	};
 }
 
+// reach is a registration's status: internal/link's Reach.
+function reach(r: api.Registration): string {
+	switch (r.status) {
+		case "reachable": return (r.roundTripMs ?? 0) < 1 ? "<1 ms" : Math.round(r.roundTripMs ?? 0) + " ms";
+		case "unreachable": return "no answer";
+	}
+	return "";
+}
+
 function phonesPage(): Page {
 	const element = h("div");
 	return {
@@ -632,8 +641,8 @@ function phonesPage(): Page {
 			const names = new Map((devices ?? []).map((d) => [d.id ?? "", d.name]));
 			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, "Phones")),
 				(list ?? []).length === 0 ? h("p", { class: "muted" }, "No phone is registered.") :
-					table(["Device", "From", "", "Phone", "Until"], list ?? [],
-						(r) => [names.get(r.deviceId) ?? r.deviceId, r.source, r.transport, r.userAgent ?? "", new Date(r.expires).toLocaleTimeString()]));
+					table(["Device", "From", "", "Phone", "Answers", "Until"], list ?? [],
+						(r) => [names.get(r.deviceId) ?? r.deviceId, r.source, r.transport, r.userAgent ?? "", reach(r), new Date(r.expires).toLocaleTimeString()]));
 		},
 	};
 }

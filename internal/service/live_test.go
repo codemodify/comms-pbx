@@ -40,6 +40,21 @@ func TestDirectoryFollowsTheConfiguration(t *testing.T) {
 	if registrations := must(local.live.Registrations(ctx, acme.ID)); len(registrations) != 1 || registrations[0].Source != "10.0.0.2:5060" {
 		t.Fatalf("registrations %+v", registrations)
 	}
+	telephony.Location.Qualified(phone.ID, "sip:alice201@10.0.0.2", true, 12500*time.Microsecond)
+	if r := must(local.live.Registrations(ctx, acme.ID)); r[0].Status != pbxapi.StatusReachable || r[0].RoundTripMs != 12.5 {
+		t.Fatalf("qualified: %+v", r[0])
+	}
+	telephony.Location.Qualified(phone.ID, "sip:alice201@10.0.0.2", false, 0)
+	if r := must(local.live.Registrations(ctx, acme.ID)); r[0].Status != pbxapi.StatusUnreachable || r[0].RoundTripMs != 0 {
+		t.Fatalf("not answering: %+v", r[0])
+	}
+	// a digest choice that is none
+	bad := phone
+	bad.Device.Digest = "sha-1"
+	if _, err := local.config.Put(ctx, bad); !errors.Is(err, pbxapi.ErrInvalid) {
+		t.Fatalf("digest sha-1: %v", err)
+	}
+	phone = must(local.config.Get(ctx, phone.ID))
 	// moved to another extension, the phone's registration ends
 	other := must(local.config.Put(ctx, pbxapi.Object{TenantID: acme.ID, Kind: pbxapi.KindExtension, Name: "Bob", Number: "202", Extension: &pbxapi.Extension{}}))
 	phone = must(local.config.Get(ctx, phone.ID))

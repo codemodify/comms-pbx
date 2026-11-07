@@ -1,8 +1,9 @@
 // Command pbxd is comms-pbx's daemon: the whole PBX in one process (design
 // D9). This first version holds the store (tenants, users, sessions, the
 // audit log) and serves pbxapi to its clients (the TUI, GUI, WUI, pbxctl)
-// over goframework's application protocol; SIP, media and the call engine
-// come next (design D12).
+// over goframework's application protocol, and registers phones over SIP
+// (internal/sipserver, on goframework's networking-sip: design D13); media
+// and calls come next (design D12).
 //
 // Its folders are the machine's service folders when it runs as root
 // (goframework.io/vfs-source-disk's ServicePlaces for "comms-pbx", which
@@ -34,6 +35,7 @@ import (
 	"github.com/codemodify/comms-pbx/internal/guard"
 	"github.com/codemodify/comms-pbx/internal/registrar"
 	"github.com/codemodify/comms-pbx/internal/service"
+	"github.com/codemodify/comms-pbx/internal/sipserver"
 	"github.com/codemodify/comms-pbx/internal/store"
 	"github.com/codemodify/comms-pbx/internal/wui"
 	"github.com/codemodify/comms-pbx/pbxapi"
@@ -79,6 +81,13 @@ type Config struct {
 
 // SIP are the telephony settings.
 type SIP struct {
+	// Listen are where phones reach the PBX: "udp://:5060" and
+	// "tcp://:5060" by default; add "tls://:5061" (with Config.TLS) and
+	// "wss://:8089/sip" for browsers.
+	Listen []string `json:"listen,omitempty"`
+	// Advertise maps a listener to the address a NAT in front of the PBX
+	// shows the phones: {"udp://:5060": "203.0.113.5:5060"}.
+	Advertise map[string]string `json:"advertise,omitempty"`
 	// Domain is the base of tenants' SIP domains: phones of tenant acme
 	// register to acme.<Domain>.
 	Domain string `json:"domain,omitempty"`
@@ -140,6 +149,7 @@ func main() {
 	var clients *app.Clients
 	var web *httpserver.Server
 	var telephony service.Telephony
+	var sipServer *sipserver.Server
 	app.Run(app.App[Config]{
 		Name:    "pbxd",
 		Version: Version,
@@ -226,21 +236,30 @@ func main() {
 				go web.Serve(listener)
 				a.Log.Infof("serving the web UI at %s (%s), connecting to %s", config.Web.URL, config.Web.Listen, config.Web.Clients)
 			}
+			if sipServer, err = startSIP(&config, telephony, pbx, a.Log); err != nil {
+				if web != nil {
+					web.Shutdown(ctx)
+				}
+				clients.Stop(ctx)
+				db.Close()
+				return fmt.Errorf("sip: %w", err)
+			}
+			a.Log.Infof("SIP at %v", sipServer.Listeners())
+			if config.SIP.Domain == "" && config.SIP.DefaultTenant == "" {
+				a.Log.Warningf("sip: neither domain nor defaultTenant is set in pbxd.json, so no phone can register")
+			}
 			return nil
 		},
 		Run: func(ctx context.Context, a *app.Context[Config]) error {
-			// expired registrations are forgotten each minute, expired
-			// sessions each hour
-			ticker := time.NewTicker(time.Minute)
+			// expired sessions are forgotten each hour (expired
+			// registrations by the SIP server)
+			ticker := time.NewTicker(time.Hour)
 			defer ticker.Stop()
-			for minutes := 0; ; minutes++ {
-				telephony.Location.Expire()
-				if minutes%60 == 0 {
-					if n, err := db.DeleteExpiredSessions(ctx, time.Now()); err != nil && ctx.Err() == nil {
-						a.Log.Warningf("forgetting expired sessions: %v", err)
-					} else if n > 0 {
-						a.Log.Infof("forgot %d expired sessions", n)
-					}
+			for {
+				if n, err := db.DeleteExpiredSessions(ctx, time.Now()); err != nil && ctx.Err() == nil {
+					a.Log.Warningf("forgetting expired sessions: %v", err)
+				} else if n > 0 {
+					a.Log.Infof("forgot %d expired sessions", n)
 				}
 				select {
 				case <-ctx.Done():
@@ -250,6 +269,9 @@ func main() {
 			}
 		},
 		Stop: func(ctx context.Context, a *app.Context[Config]) error {
+			if sipServer != nil {
+				sipServer.Close()
+			}
 			if web != nil {
 				web.Shutdown(ctx)
 			}
@@ -257,6 +279,31 @@ func main() {
 			return db.Close()
 		},
 	}, nil)
+}
+
+// startSIP starts the SIP server on the configuration's listeners.
+func startSIP(config *Config, telephony service.Telephony, pbx *service.Service, log sipserver.Log) (*sipserver.Server, error) {
+	listen := config.SIP.Listen
+	if len(listen) == 0 {
+		listen = []string{"udp://:5060", "tcp://:5060"}
+	}
+	settings := sipserver.Settings{
+		Listen: listen, Advertise: config.SIP.Advertise, Origins: config.Origins,
+		Domains:   registrar.Domains{Base: config.SIP.Domain, Default: config.SIP.DefaultTenant},
+		Directory: telephony.Directory, Location: telephony.Location, Guard: telephony.Guard,
+		Changed: func(tenantID string) { pbx.RegistrationsChanged(context.Background(), tenantID) },
+		Log:     log,
+	}
+	if slices.ContainsFunc(listen, func(address string) bool {
+		return strings.HasPrefix(address, "tls://") || strings.HasPrefix(address, "wss://")
+	}) {
+		tlsConfig, err := connections.TLSFiles{Certificate: config.TLS.Certificate, Key: config.TLS.Key}.Config()
+		if err != nil {
+			return nil, err
+		}
+		settings.TLS = tlsConfig
+	}
+	return sipserver.Start(settings)
 }
 
 // webPage is the web UI's handler, its configuration's defaults filled in,

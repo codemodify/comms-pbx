@@ -69,6 +69,8 @@ type Credential struct {
 	Secret      string
 	AllowFrom   []netip.Prefix
 	MaxContacts int
+	// Digest is the device's digest algorithms (pbxapi.Device.Digest).
+	Digest string
 }
 
 // Allows says whether the device may register or call from address.
@@ -81,24 +83,28 @@ func (thisRef Credential) Allows(address netip.Addr) bool {
 }
 
 // Directory holds the devices' credentials by tenant and username, built
-// from the configuration and replaced as it changes.
+// from the configuration and replaced as it changes, and the tenants by
+// slug (their SIP domains name them so).
 type Directory struct {
-	mutex sync.RWMutex
-	byKey map[string]Credential // tenant ID + "\x00" + lowercased username
+	mutex  sync.RWMutex
+	byKey  map[string]Credential // tenant ID + "\x00" + lowercased username
+	bySlug map[string]string     // slug: tenant ID
 }
 
 // NewDirectory is an empty directory.
-func NewDirectory() *Directory { return &Directory{byKey: map[string]Credential{}} }
+func NewDirectory() *Directory {
+	return &Directory{byKey: map[string]Credential{}, bySlug: map[string]string{}}
+}
 
 // Load replaces a tenant's credentials with its devices'.
-func (thisRef *Directory) Load(tenantID string, objects []pbxapi.Object) {
+func (thisRef *Directory) Load(tenantID, slug string, objects []pbxapi.Object) {
 	fresh := map[string]Credential{}
 	for _, o := range objects {
 		if o.Kind != pbxapi.KindDevice || o.Disabled || o.TenantID != tenantID {
 			continue
 		}
 		d := o.Device
-		credential := Credential{TenantID: tenantID, DeviceID: o.ID, ExtensionID: d.ExtensionID, Username: d.Username, Secret: d.Secret, MaxContacts: max(d.MaxContacts, 1)}
+		credential := Credential{TenantID: tenantID, DeviceID: o.ID, ExtensionID: d.ExtensionID, Username: d.Username, Secret: d.Secret, MaxContacts: max(d.MaxContacts, 1), Digest: d.Digest}
 		for _, network := range d.AllowFrom {
 			if prefix, err := netip.ParsePrefix(network); err == nil {
 				credential.AllowFrom = append(credential.AllowFrom, prefix)
@@ -116,10 +122,26 @@ func (thisRef *Directory) Load(tenantID string, objects []pbxapi.Object) {
 	for k, c := range fresh {
 		thisRef.byKey[k] = c
 	}
+	for s, id := range thisRef.bySlug {
+		if id == tenantID {
+			delete(thisRef.bySlug, s)
+		}
+	}
+	if slug != "" {
+		thisRef.bySlug[strings.ToLower(slug)] = tenantID
+	}
 }
 
 // Forget drops a tenant's credentials (a tenant deleted or disabled).
-func (thisRef *Directory) Forget(tenantID string) { thisRef.Load(tenantID, nil) }
+func (thisRef *Directory) Forget(tenantID string) { thisRef.Load(tenantID, "", nil) }
+
+// Tenant is the ID of the tenant with slug, while it is loaded.
+func (thisRef *Directory) Tenant(slug string) (string, bool) {
+	thisRef.mutex.RLock()
+	defer thisRef.mutex.RUnlock()
+	id, ok := thisRef.bySlug[strings.ToLower(slug)]
+	return id, ok
+}
 
 // Lookup is the credential of username in tenantID.
 func (thisRef *Directory) Lookup(tenantID, username string) (Credential, error) {
@@ -140,6 +162,7 @@ type Binding struct {
 	DeviceID    string
 	ExtensionID string
 	Contact     string // the Contact URI
+	Q           int    // the q-value in thousandths; -1 for none
 	Flow        string // networking-sip's flow ID: the connection to send over
 	Source      netip.AddrPort
 	Transport   string
@@ -148,6 +171,12 @@ type Binding struct {
 	RegID       int    // and reg-id
 	Registered  time.Time
 	Expires     time.Time
+	// Qualified is when an OPTIONS last asked the contact whether it is
+	// there (zero: not yet); Reachable what it found, RoundTrip how long
+	// the answer took.
+	Qualified time.Time
+	Reachable bool
+	RoundTrip time.Duration
 }
 
 // Location is where every device is registered, in memory: registrations
@@ -173,10 +202,15 @@ func (thisRef *Location) Register(b Binding, max int) []Binding {
 	now := thisRef.now()
 	kept := thisRef.live(b.DeviceID, now)
 	kept = slices.DeleteFunc(kept, func(old Binding) bool {
+		same := old.Contact == b.Contact
 		if b.InstanceID != "" && old.InstanceID == b.InstanceID && old.RegID == b.RegID {
-			return true
+			same = true
 		}
-		return old.Contact == b.Contact
+		if same && old.Contact == b.Contact && old.Flow == b.Flow && b.Qualified.IsZero() {
+			// a refresh keeps what qualifying found
+			b.Qualified, b.Reachable, b.RoundTrip = old.Qualified, old.Reachable, old.RoundTrip
+		}
+		return same
 	})
 	if b.Expires.After(now) {
 		if b.Registered.IsZero() {
@@ -190,6 +224,35 @@ func (thisRef *Location) Register(b Binding, max int) []Binding {
 	}
 	thisRef.store(b.DeviceID, kept)
 	return slices.Clone(kept)
+}
+
+// Qualified records what an OPTIONS to a device's contact found, and says
+// whether the contact's reachability changed.
+func (thisRef *Location) Qualified(deviceID, contact string, reachable bool, roundTrip time.Duration) bool {
+	thisRef.mutex.Lock()
+	defer thisRef.mutex.Unlock()
+	bindings := thisRef.byDevice[deviceID]
+	for i := range bindings {
+		if bindings[i].Contact == contact {
+			b := &bindings[i]
+			changed := b.Qualified.IsZero() || b.Reachable != reachable
+			b.Qualified, b.Reachable, b.RoundTrip = thisRef.now(), reachable, roundTrip
+			return changed
+		}
+	}
+	return false
+}
+
+// All are every live binding, for qualifying them.
+func (thisRef *Location) All() []Binding {
+	thisRef.mutex.Lock()
+	defer thisRef.mutex.Unlock()
+	now := thisRef.now()
+	var out []Binding
+	for device := range thisRef.byDevice {
+		out = append(out, thisRef.live(device, now)...)
+	}
+	return out
 }
 
 // Unregister removes every binding of a device (REGISTER with "*").
@@ -210,13 +273,22 @@ func (thisRef *Location) UnregisterTenant(tenantID string) {
 }
 
 // FlowClosed removes the bindings reached over flow: their connection is
-// gone, and a phone behind NAT cannot be reached otherwise.
-func (thisRef *Location) FlowClosed(flow string) {
+// gone, and a phone behind NAT cannot be reached otherwise. It returns the
+// tenants whose bindings it removed.
+func (thisRef *Location) FlowClosed(flow string) []string {
 	thisRef.mutex.Lock()
 	defer thisRef.mutex.Unlock()
+	var tenants []string
 	for device, bindings := range thisRef.byDevice {
-		thisRef.store(device, slices.DeleteFunc(bindings, func(b Binding) bool { return b.Flow == flow && b.Transport != "udp" }))
+		thisRef.store(device, slices.DeleteFunc(bindings, func(b Binding) bool {
+			gone := b.Flow == flow && b.Transport != "udp"
+			if gone && !slices.Contains(tenants, b.TenantID) {
+				tenants = append(tenants, b.TenantID)
+			}
+			return gone
+		}))
 	}
+	return tenants
 }
 
 // Device are a device's live bindings.
@@ -263,14 +335,21 @@ func (thisRef *Location) Tenant(tenantID string) []Binding {
 	return out
 }
 
-// Expire forgets the bindings past their expiry.
-func (thisRef *Location) Expire() {
+// Expire forgets the bindings past their expiry, and returns the tenants
+// whose bindings it forgot.
+func (thisRef *Location) Expire() []string {
 	thisRef.mutex.Lock()
 	defer thisRef.mutex.Unlock()
 	now := thisRef.now()
-	for device := range thisRef.byDevice {
-		thisRef.store(device, thisRef.live(device, now))
+	var tenants []string
+	for device, bindings := range thisRef.byDevice {
+		live := thisRef.live(device, now)
+		if len(live) < len(bindings) && !slices.Contains(tenants, bindings[0].TenantID) {
+			tenants = append(tenants, bindings[0].TenantID)
+		}
+		thisRef.store(device, live)
 	}
+	return tenants
 }
 
 func (thisRef *Location) live(deviceID string, now time.Time) []Binding {

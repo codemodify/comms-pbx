@@ -31,7 +31,7 @@ import (
 //go:generate go run goframework.io/app-plugin/stub -typescript ../wui/web/src/pbxapi.ts -client app-client-typescript -events Config=Events Auth System Tenants Users Audit Config Live Calls
 
 // Version is the API's version.
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 // SocketName is pbxd's Unix socket's name in its runtime folder.
 const SocketName = "pbxd.sock"

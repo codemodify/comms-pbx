@@ -32,13 +32,20 @@ on the local [goframework.io](https://goframework.io).
   a PNG.
 - The call engine (design D14): the call flow run against call legs,
   ring group strategies, IVRs, forwarding, classes of service, HTTP
-  lookups and programs; Trace is the engine on simulated legs. The
-  registrar's policy side (tenants by SIP domain, credentials, the
-  location service), a built-in fail2ban, call detail records, and
-  Calls and Phones pages in every UI.
-- SIP and media: being built in goframework.io (design D13; its
-  telephony.md); pbxd's SIP and WebRTC legs plug into the engine and the
-  registrar when they land.
+  lookups and programs; Trace is the engine on simulated legs. Call
+  detail records, and Calls and Phones pages in every UI.
+- Milestone 2, SIP core, on goframework.io's networking-sip (design
+  D13): phones register over UDP, TCP, TLS or WebSocket to their
+  tenant's domain (`acme.<sip.domain>`), proving their device's secret by
+  digest (SHA-256 and MD5, or one alone per device: `"digest": "md5"`);
+  pbxd reaches each over the connection it registered on and asks it
+  with OPTIONS each minute whether it is there (the Phones pages'
+  "Answers"). Sources failing digest 10 times in 10 minutes are banned
+  (`pbxctl bans`, `pbxctl unban`), and every source is held to 20
+  messages a second. Calls are answered 480 until milestone 4.
+- Media and calls: goframework.io's networking-rtp, codecs and audio-dsp
+  are built (goframework-gaps.md); pbxd's SIP and WebRTC legs plug into
+  the engine next (milestones 3 and 4).
 
 ## Build
 
@@ -73,6 +80,28 @@ install's provider. For UIs on other machines, add a listener to
   "listen": ["unix:///run/user/1000/comms-pbx/pbxd.sock", "wss://0.0.0.0:7444/clients"],
   "tls": {"certificate": "/etc/comms-pbx/cert.pem", "key": "/etc/comms-pbx/key.pem"}
 }
+```
+
+Phones register to `<tenant>.<domain>` on pbxd's SIP listeners
+(`udp://:5060` and `tcp://:5060` unless `pbxd.json` says otherwise), with
+their device's username and secret (`pbxctl objects list --kind device
+--json`). A one-company install names its tenant `defaultTenant`, and
+its phones register to the PBX's address:
+
+```json
+{
+  "sip": {"domain": "pbx.example.com", "defaultTenant": "acme",
+          "listen": ["udp://:5060", "tcp://:5060", "tls://:5061"],
+          "advertise": {"udp://:5060": "203.0.113.5:5060"},
+          "allow": ["198.51.100.0/24"]}
+}
+```
+
+(`advertise` is the address a NAT in front shows; `allow` the networks
+never banned or limited, such as the office's or the carrier's.)
+
+```sh
+bin/pbxctl registrations --tenant acme   # where each device is, and whether it answers
 ```
 
 Load a whole office at once (objects may point at each other), check it,

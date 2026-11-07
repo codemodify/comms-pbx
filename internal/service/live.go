@@ -9,8 +9,9 @@ import (
 	"github.com/codemodify/comms-pbx/pbxapi"
 )
 
-// Telephony are the parts SIP will use: the credentials of every tenant's
-// devices, where they are registered, and the guard against scanners.
+// Telephony are the SIP side's state (internal/sipserver): the credentials
+// of every tenant's devices, where they are registered, and the guard
+// against scanners.
 type Telephony struct {
 	Directory *registrar.Directory
 	Location  *registrar.Location
@@ -51,7 +52,7 @@ func (thisRef *Service) reloadDirectory(ctx context.Context, tenantID string) er
 	if err != nil {
 		return err
 	}
-	thisRef.telephony.Directory.Load(tenantID, devices)
+	thisRef.telephony.Directory.Load(tenantID, tenant.Slug, devices)
 	return nil
 }
 
@@ -85,10 +86,25 @@ func (thisRef liveAPI) Registrations(ctx context.Context, tenantID string) ([]pb
 		if owned != nil && !owned[b.DeviceID] {
 			continue
 		}
-		out = append(out, pbxapi.Registration{DeviceID: b.DeviceID, ExtensionID: b.ExtensionID, Contact: b.Contact,
-			Source: b.Source.String(), Transport: b.Transport, UserAgent: b.UserAgent, Registered: b.Registered, Expires: b.Expires})
+		r := pbxapi.Registration{DeviceID: b.DeviceID, ExtensionID: b.ExtensionID, Contact: b.Contact,
+			Source: b.Source.String(), Transport: b.Transport, UserAgent: b.UserAgent, Registered: b.Registered, Expires: b.Expires}
+		switch {
+		case b.Qualified.IsZero():
+		case b.Reachable:
+			r.Status, r.RoundTripMs = pbxapi.StatusReachable, float64(b.RoundTrip.Microseconds())/1000
+		default:
+			r.Status = pbxapi.StatusUnreachable
+		}
+		out = append(out, r)
 	}
 	return out, nil
+}
+
+// RegistrationsChanged tells the clients that may see them that a
+// tenant's registrations changed: a phone registered, left, or stopped
+// answering.
+func (thisRef *Service) RegistrationsChanged(ctx context.Context, tenantID string) {
+	thisRef.changed(ctx, pbxapi.Change{Kind: "registration", TenantID: tenantID, Op: "updated"})
 }
 
 func (thisRef liveAPI) Bans(ctx context.Context) ([]pbxapi.Ban, error) {
