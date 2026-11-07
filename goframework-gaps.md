@@ -7,7 +7,7 @@ New findings are appended under **Open** as they turn up; numbers are
 never reused, so a number always means the same gap.
 
 comms-pbx builds against the local goframework.io workspace at
-`~/go/src/goframework.io`, last checked at **144b817** (2026-11-03).
+`~/go/src/goframework.io`, last checked at **dbcd6f4** (2026-11-07).
 
 Entries #1–#10 were found during research
 ([docs/research/pbx.md](docs/research/pbx.md)), before any code: each is
@@ -17,107 +17,34 @@ search of its sources. They will be re-checked against code once
 comms-pbx uses the modules around them, and some may be withdrawn if the
 design review keeps the feature out of scope.
 
-## Where the framework stands (2026-11-03, midday)
+## Where the framework stands (2026-11-07)
 
-Read from goframework.io's todo.md and its modules at 144b817:
-- #1: `networking-sip` part 1 built (messages, flows over UDP, TCP, TLS,
-  WS, WSS, the transactions, digest both ways), `networking-sdp` built;
-  part 2 next (dialogs, forking, **the registrar's parts**,
-  subscriptions, RFC 3263). pbxd's registration waits for part 2.
-- #2: `networking-rtp` not built yet: calls with audio wait for it.
-- #3: `networking-stun`, `-turn` (client), `-ice` exist.
-- #5: `codecs-audio-g711` and `-cn` built; Opus's decoder dispatched.
-- #6, #7: `audio-dsp` and `system-audio-*` dispatched.
-- #8–#12: fixed, and adopted where pbxd uses them (see Fixed).
+Read from goframework.io's todo.md and its modules at dbcd6f4: every gap
+this file filed is fixed. #1–#7 are built and moved to Fixed, each with
+the framework's own note on how pbxd stands on it; none is adopted yet,
+since pbxd's telephony (milestones 2–4) starts on them now:
+- #1: `networking-sip` part 2 (472d5a5, then 3xx, sequential forking by
+  q, INFO packages): dialogs, forking, the registrar's parts, client
+  registration, SUBSCRIBE/NOTIFY, RFC 3263; tested against Asterisk 22,
+  Kamailio, SIPp, baresip and linphone. Its note for pbxd: baresip 1.1.0
+  gives up at SHA-256 before MD5, so pbxd needs a per-device digest
+  algorithm.
+- #2: `networking-rtp` with SRTP, the relay, the paced clock, RFC 4733,
+  RFC 6464 levels, RTCP XR and multicast paging.
+- #3, #4: STUN, TURN's client, ICE (lite and full), DTLS 1.2 both roles,
+  and `networking-webrtc` (JSEP, BUNDLE, DTLS-SRTP) for the WUI's
+  browser phone.
+- #5: G.711, G.722, comfort noise, Opus (decoder and encoder).
+- #6: `audio-dsp`: resample, mix, jitter, tones, DTMF, level,
+  answering-machine detection, echo.
+- #7: `system-audio-*` on Linux, the BSDs, macOS and Windows.
+- The framework's report of a bug of ours (a `DateRange` without `To`
+  never closing) was already fixed by the xtend-time adoption:
+  `normalizeSchedule` and `ScheduleOf` read it as one day.
 
 ## Open
 
-### 1. No SIP stack
-
-Nothing parses or speaks SIP (RFC 3261) or SDP (RFC 8866): no message
-parser, transactions, dialogs, transports, digest authentication. A
-search of the sources for `sip`/`sdp` finds nothing outside the old
-modules.
-
-comms-pbx is a SIP registrar and B2BUA for desk phones, softphones and
-trunk providers. Any VoIP application (PBX, softphone, SIP trunk tester,
-door-phone, call recorder) needs the same layer; in Go it is
-`emiago/sipgo` today.
-
-Would fix it: `networking-sip`: message parsing and building (fuzzed),
-client and server transactions, dialogs, UDP/TCP/TLS/WebSocket transports
-on networking-connections (RFC 7118 for WSS), digest auth with MD5 and
-SHA-256 (RFC 8760), `rport` (RFC 3581), DNS SRV/NAPTR resolution
-(RFC 3263) through networking-dns; and `networking-sdp` for offer/answer
-(RFC 3264).
-
-### 2. No RTP/RTCP or SRTP
-
-No module sends, receives or secures real-time media (RFC 3550, RFC 3711).
-networking-connections' datagrams batch under a size; nothing keeps
-sequence numbers, timestamps, SSRCs, RTCP reports, or SRTP keys (SDES,
-RFC 4568).
-
-Would fix it: `networking-rtp` (sessions, RTCP sender/receiver reports,
-RFC 4733 telephone-events, symmetric RTP for NAT) and SRTP in it or beside
-it, allocation-free in the packet path.
-
-### 3. No NAT traversal: STUN, TURN, ICE
-
-Nothing implements STUN (RFC 8489), TURN (RFC 8656) or ICE (RFC 8445).
-comms-pbx needs them for browser calls from the web UI and to learn its
-own public address behind NAT; any peer-to-peer application (file
-transfer, screen sharing like lan-screen-control) needs them too.
-
-Would fix it: `networking-stun` (client and server), `networking-turn`
-(client; server optional), `networking-ice` (full and lite agents).
-
-### 4. No DTLS, so no WebRTC media
-
-Go's standard library has no DTLS, and goframework.io adds none. WebRTC
-requires DTLS-SRTP (RFC 5764) for media keys. Without it the WUI's
-browser softphone cannot exist on goframework.io alone; `pion/dtls` and
-`pion/webrtc` are the third-party way.
-
-Would fix it: `networking-dtls` (1.2 at least, with the SRTP extension),
-then a WebRTC peer connection on #2, #3 and it.
-
-### 5. No real-time audio codecs
-
-todo.md plans `codecs-media-audio-*` (mp3, vorbis, opus...) "later", as
-decoders for files. A phone system needs encoders and decoders that work
-on 20 ms frames in real time: G.711 µ-law/A-law (ITU-T G.711), G.722
-(wideband desk phones), Opus (RFC 6716, WebRTC's codec, with in-band FEC
-and DTX). Today that means `pion/opus` (decoder) or `thesyncim/gopus`.
-
-Would fix it: `codecs-audio-g711`, `-g722`, `-opus` with a frame-based
-encode/decode contract shared with the file decoders, allocation-free per
-frame, and test vectors (RFC 8251 for Opus).
-
-### 6. No audio processing primitives
-
-Nothing resamples, mixes, buffers jitter or detects tones. comms-pbx
-needs, in its media path: resampling 8/16/48 kHz, mixing N streams
-(conferences, whisper), a jitter buffer with packet-loss concealment,
-tone generation (ringback, busy, per country), DTMF detection in audio
-(Goertzel), silence/energy detection (voicemail, answering-machine
-detection), and WAV reading/writing for prompts and recordings.
-
-Would fix it: an `audio` (or `dsp-audio`) module of these primitives on a
-plain PCM frame type, which #5's codecs and any media application share;
-`codecs-media-container-wav` is already planned in todo.md.
-
-### 7. No audio device capture and playback
-
-system-native-macos reads Core Audio devices' names for system-info, but
-no module opens a microphone or speaker. media-player-music shells out to
-mpv for this reason. comms-pbx puts a softphone in the desktop UI and the
-terminal UI (design D5); both need low-latency duplex audio: PipeWire/PulseAudio/ALSA on Linux, Core
-Audio on macOS, WASAPI on Windows, sndio on OpenBSD.
-
-Would fix it: `system-audio` (spec + per-OS sources like system-process-*):
-list devices, open duplex streams with a callback per frame, device
-change events; echo cancellation can come later.
+None.
 
 ## What pbxd needs of #1–#7 and #10 (for the telephony design note)
 
@@ -256,6 +183,13 @@ here is pbxd's policy.
 
 | # | Gap | Fixed by | Checked in comms-pbx |
 | --- | --- | --- | --- |
+| 1 | No SIP stack | networking-sip d2f37cd, 472d5a5; networking-dns f76536b (NAPTR); networking-sdp 3306eb0 (built 2026-11-03 to 11-05) | not adopted yet (milestone 2). The framework's plan: sip.New with a listener per tenant; dialog.Answer per caller, dialog.NewFork to ring a user's bindings over their flows; ParseRegister and Accept with pbxd's location store; digest.Server with a per-tenant Lookup; dialog.Register for trunks; AcceptSubscription for BLF, presence and MWI; siptest for the harness |
+| 2 | No RTP/RTCP or SRTP | networking-rtp d8da99d, 4e84097, c300746 (built 2026-11-03 to 11-05) | not adopted yet (milestone 3): rtp.NewSession per leg, keys from sdp.Negotiate, G.711 relayed by rtp.NewTranslator, prompts and hold music through one rtp.Clock, dtmf.Receiver and Sender, Stats for each leg's MOS |
+| 3 | No NAT traversal: STUN, TURN, ICE | networking-stun 75a33bf, networking-turn 85b6589, networking-ice 59e48ca, 67e2e6a | not adopted yet: ICE-lite for browsers and softphones, the full agent with STUN and TURN for the GUI's and TUI's softphones |
+| 4 | No DTLS, so no WebRTC media | networking-dtls 7e36dac, 46a0474; networking-webrtc e259559 | not adopted yet (the WUI's browser phone) |
+| 5 | No real-time audio codecs | codecs-audio-g711 b54306a, codecs-audio-cn 6efb693, codecs-audio-g722 04370c3, codecs-audio-opus d9803e4, e0585fc, 6ec68a8 | not adopted yet (transcoding, milestone 4) |
+| 6 | No audio processing primitives | audio-dsp 85642b2, 94c6a23 (amd); codecs-container-wav c3a06f0 | not adopted yet: jitter, tones by tenant country, in-band DTMF, conferences' mix, resampling, voicemail's silence |
+| 7 | No audio device capture and playback | system-audio-spec, -pulse, -all, -cli; -windows, -macos, -netbsd and others since | not adopted yet (the GUI's and TUI's softphones, design D5) |
 | 8 | No database module for an application's own data (as comms-chat-team's #2) | data-sql (built 2026-11-03) | internal/store opens SQLite through `datasql.Open`, its schema in embedded migrations (`ReadMigrations`, `Migrate`), a database made before adopted from its user_version (`Baseline`), every change in `Update` (retried, one writer, readers beside it), errors told apart by `KindOf`; its tests, the service's under -race, and a pbxd reopening the night's database |
 | 9 | No authentication building blocks (as comms-chat-team's #4) | the auth-* family: auth-password, auth-totp, auth-oauth2, auth-oidc (built 2026-11-03) | internal/auth hashes and verifies passwords with auth-password's `Hasher` (Argon2id at the defaults, rehash on sign-in, `VerifyMissing` for unknown logins); the password rule and session tokens stay pbxd's (auth.md leaves sessions to the application). TOTP and OIDC wait for pbxd's 2FA and SSO. PBKDF2 hashes made before are not read (auth.md leaves PBKDF2 out); nothing was deployed, so none needed |
 | 10 | No SMTP sender, no recurring schedules | networking-smtp; xtend-time's schedules and codecs-text-icalendar (built 2026-11-03) | schedules: internal/model's `Open` is xtend-time's `Schedule.At` (hours past midnight, DST by RFC 5545's rule, the next change in Trace's words); tested across the night DST ends. SMTP waits for voicemail-to-e-mail |
