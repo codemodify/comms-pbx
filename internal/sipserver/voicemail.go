@@ -207,6 +207,12 @@ func (thisRef *Server) summary(tenantID, boxID string) []byte {
 	return (&dialog.MessageSummary{Waiting: fresh > 0, Classes: []dialog.MessageClass{{Name: "Voice-Message", New: fresh, Old: heard}}}).Marshal()
 }
 
+// MessageWaiting tells the phones watching a box how many messages it
+// holds (after the UIs changed them).
+func (thisRef *Server) MessageWaiting(tenantID, boxID string) {
+	thisRef.messageWaiting(tenantID, boxID)
+}
+
 // messageWaiting tells the phones watching a box how many messages it
 // holds.
 func (thisRef *Server) messageWaiting(tenantID, boxID string) {

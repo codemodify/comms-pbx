@@ -65,8 +65,11 @@ on the local [goframework.io](https://goframework.io).
   extension's messages when it dials `*97` (7 deletes, 4 plays again).
   Program nodes hand calls to programs connected through `pbxapi.Control`
   (answer, play, collect, transfer, return, hang up; replacing AGI and
-  ARI): see [examples/program](examples/program/main.go). Not yet: the
-  UIs' trunk and voicemail views, browser calls (WebRTC), G.722 and
+  ARI): see [examples/program](examples/program/main.go). Every UI has
+  a Voicemail page (staff see the tenant's boxes, users their own; the
+  web UI plays the messages, all mark them heard and delete them) and a
+  Trunks page for staff. Not yet: playing voicemail in the terminal and
+  desktop UIs (with their softphones), browser calls (WebRTC), G.722 and
   Opus, SRTP.
 
 ## Build

@@ -42,3 +42,9 @@ func TestReach(t *testing.T) {
 		}
 	}
 }
+
+func TestLength(t *testing.T) {
+	if Length(42) != "0:42" || Length(125) != "2:05" {
+		t.Fatal(Length(42), Length(125))
+	}
+}

@@ -20,3 +20,6 @@ func Reach(r pbxapi.Registration) string {
 	}
 	return ""
 }
+
+// Length is a message's length as the UIs show it: "0:42".
+func Length(seconds int) string { return fmt.Sprintf("%d:%02d", seconds/60, seconds%60) }

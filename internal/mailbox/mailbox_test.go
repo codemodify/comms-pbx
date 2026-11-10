@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	spec "goframework.io/codecs-audio-spec"
+	wav "goframework.io/codecs-container-wav"
 )
 
 func TestMessages(t *testing.T) {
@@ -38,5 +41,25 @@ func TestMessages(t *testing.T) {
 	}
 	if fresh, heard := store.Count("acme", "nobody"); fresh+heard != 0 {
 		t.Fatal("a box with no folder has messages")
+	}
+}
+
+func TestSecondsFromTheHeader(t *testing.T) {
+	store := Store{Folder: t.TempDir()}
+	box := store.Box("acme", "vm")
+	os.MkdirAll(box, 0o700)
+	file, err := os.Create(filepath.Join(box, Name(time.Now(), "201")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := wav.Create(file, wav.Settings{Format: spec.Format{Rate: 16000, Channels: 1, Sample: spec.S16}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.WriteFrame(&spec.Frame{Format: spec.Format{Rate: 16000, Channels: 1, Sample: spec.S16}, Samples: 32000, S16: make([]int16, 32000)})
+	writer.Close()
+	file.Close()
+	if messages, _ := store.Messages("acme", "vm"); len(messages) != 1 || messages[0].Seconds() != 2 {
+		t.Fatalf("2 s at 16 kHz: %+v", messages)
 	}
 }

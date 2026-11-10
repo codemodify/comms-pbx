@@ -207,7 +207,8 @@ func main() {
 				}
 				allow = append(allow, prefix)
 			}
-			telephony = service.Telephony{Directory: registrar.NewDirectory(), Location: registrar.NewLocation(), Guard: guard.New(guard.Settings{Allow: allow})}
+			telephony = service.Telephony{Directory: registrar.NewDirectory(), Location: registrar.NewLocation(), Guard: guard.New(guard.Settings{Allow: allow}),
+				Voicemail: filepath.Join(places.Data, "voicemail")}
 			telephony.Guard.OnBan = func(ban guard.Ban) {
 				a.Log.Warningf("banned %s until %s: %s", ban.Address, ban.Until.Format(time.DateTime), ban.Reason)
 			}
@@ -276,7 +277,7 @@ func main() {
 				db.Close()
 				return fmt.Errorf("sip: %w", err)
 			}
-			pbx.SetTrunks(sipServer)
+			pbx.SetSIP(sipServer)
 			a.Log.Infof("SIP at %v", sipServer.Listeners())
 			if config.SIP.Domain == "" && config.SIP.DefaultTenant == "" {
 				a.Log.Warningf("sip: neither domain nor defaultTenant is set in pbxd.json, so no phone can register")
@@ -327,7 +328,7 @@ func startSIP(config *Config, places disk.Places, telephony service.Telephony, p
 		Changed:   func(tenantID string) { pbx.RegistrationsChanged(context.Background(), tenantID) },
 		Log:       log,
 		Calls:     pbx,
-		Voicemail: filepath.Join(places.Data, "voicemail"),
+		Voicemail: telephony.Voicemail,
 	}
 	mediaSettings := media.Settings{First: config.Media.FirstPort, Last: config.Media.LastPort, Prompts: filepath.Join(places.Data, "prompts")}
 	if config.Media.Address != "" {

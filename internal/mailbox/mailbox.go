@@ -5,7 +5,9 @@
 package mailbox
 
 import (
+	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,10 +20,13 @@ type Store struct{ Folder string }
 
 // Message is a message in a box.
 type Message struct {
+	ID   string // its file's name
 	Path string
 	From string
 	At   time.Time
 	New  bool
+	Size int64
+	rate int64 // bytes a second, from its WAV header
 }
 
 const stamp = "20060102T150405.000Z"
@@ -82,7 +87,11 @@ func read(folder string, fresh bool) ([]Message, error) {
 		if entry.IsDir() || !strings.HasSuffix(name, ".wav") {
 			continue
 		}
-		m := Message{Path: filepath.Join(folder, name), New: fresh}
+		m := Message{ID: name, Path: filepath.Join(folder, name), New: fresh}
+		if info, err := entry.Info(); err == nil {
+			m.Size = info.Size()
+		}
+		m.rate = byteRate(m.Path)
 		when, from, _ := strings.Cut(strings.TrimSuffix(name, ".wav"), "-")
 		m.At, _ = time.Parse(stamp, when)
 		m.From = from
@@ -90,6 +99,49 @@ func read(folder string, fresh bool) ([]Message, error) {
 	}
 	slices.SortFunc(messages, func(a, b Message) int { return a.At.Compare(b.At) })
 	return messages, nil
+}
+
+// ErrNotFound is a message a box does not have.
+var ErrNotFound = errors.New("mailbox: no such message")
+
+// Find is a box's message by its ID.
+func (thisRef Store) Find(tenantID, boxID, id string) (Message, error) {
+	messages, err := thisRef.Messages(tenantID, boxID)
+	if err != nil {
+		return Message{}, err
+	}
+	for _, m := range messages {
+		if m.ID == id {
+			return m, nil
+		}
+	}
+	return Message{}, ErrNotFound
+}
+
+// Seconds is about how long a message plays: its size over its WAV
+// header's byte rate (16-bit PCM at 8 kHz, as pbxd records, when the header
+// does not read).
+func (thisRef Message) Seconds() int {
+	rate := thisRef.rate
+	if rate <= 0 {
+		rate = 16000
+	}
+	return int(max(thisRef.Size-44, 0) / rate)
+}
+
+// byteRate is a WAV file's bytes a second, from its fmt chunk where the
+// canonical header has it; 0 when it does not read.
+func byteRate(path string) int64 {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer file.Close()
+	var header [32]byte
+	if _, err := io.ReadFull(file, header[:]); err != nil || string(header[0:4]) != "RIFF" || string(header[12:16]) != "fmt " {
+		return 0
+	}
+	return int64(binary.LittleEndian.Uint32(header[28:32]))
 }
 
 // Count is how many new and heard messages a box has.

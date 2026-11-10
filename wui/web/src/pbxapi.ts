@@ -206,6 +206,26 @@ export interface Me {
 	tenant?: Tenant | null;
 }
 
+export interface Message {
+	id: string;
+	boxId: string;
+	from: string;
+	at: string;
+	new?: boolean;
+	seconds: number;
+}
+
+export interface MessageQuery {
+	tenantId?: string;
+	boxId?: string;
+}
+
+export interface MessageRef {
+	tenantId?: string;
+	boxId: string;
+	id: string;
+}
+
 export interface Object {
 	id?: string;
 	tenantId: string;
@@ -429,7 +449,7 @@ export interface WeeklyHours {
 }
 
 export const AuthAPI = "github.com/codemodify/comms-pbx/pbxapi.Auth";
-export const AuthVersion = "0.5.0";
+export const AuthVersion = "0.6.0";
 
 export interface Auth {
 	ChangePassword(input: ChangePasswordInput, options?: CallOptions): Promise<void>;
@@ -450,7 +470,7 @@ export function newAuth(caller: Caller): Auth {
 }
 
 export const SystemAPI = "github.com/codemodify/comms-pbx/pbxapi.System";
-export const SystemVersion = "0.5.0";
+export const SystemVersion = "0.6.0";
 
 export interface System {
 	Info(options?: CallOptions): Promise<SystemInfo>;
@@ -465,7 +485,7 @@ export function newSystem(caller: Caller): System {
 }
 
 export const TenantsAPI = "github.com/codemodify/comms-pbx/pbxapi.Tenants";
-export const TenantsVersion = "0.5.0";
+export const TenantsVersion = "0.6.0";
 
 export interface Tenants {
 	Assign(input: AssignInput, options?: CallOptions): Promise<Assignment[] | null>;
@@ -492,7 +512,7 @@ export function newTenants(caller: Caller): Tenants {
 }
 
 export const UsersAPI = "github.com/codemodify/comms-pbx/pbxapi.Users";
-export const UsersVersion = "0.5.0";
+export const UsersVersion = "0.6.0";
 
 export interface Users {
 	Create(input: UserInput, options?: CallOptions): Promise<User>;
@@ -515,7 +535,7 @@ export function newUsers(caller: Caller): Users {
 }
 
 export const AuditAPI = "github.com/codemodify/comms-pbx/pbxapi.Audit";
-export const AuditVersion = "0.5.0";
+export const AuditVersion = "0.6.0";
 
 export interface Audit {
 	List(input: AuditQuery, options?: CallOptions): Promise<AuditEntry[] | null>;
@@ -530,7 +550,7 @@ export function newAudit(caller: Caller): Audit {
 }
 
 export const ConfigAPI = "github.com/codemodify/comms-pbx/pbxapi.Config";
-export const ConfigVersion = "0.5.0";
+export const ConfigVersion = "0.6.0";
 
 export interface Config {
 	Check(input: string, options?: CallOptions): Promise<Problem[] | null>;
@@ -559,7 +579,7 @@ export function newConfig(caller: Caller): Config {
 }
 
 export const LiveAPI = "github.com/codemodify/comms-pbx/pbxapi.Live";
-export const LiveVersion = "0.5.0";
+export const LiveVersion = "0.6.0";
 
 export interface Live {
 	Bans(options?: CallOptions): Promise<Ban[] | null>;
@@ -580,19 +600,27 @@ export function newLive(caller: Caller): Live {
 }
 
 export const CallsAPI = "github.com/codemodify/comms-pbx/pbxapi.Calls";
-export const CallsVersion = "0.5.0";
+export const CallsVersion = "0.6.0";
 
 export interface Calls {
+	DeleteMessage(input: MessageRef, options?: CallOptions): Promise<void>;
 	Get(input: string, options?: CallOptions): Promise<CallRecord>;
+	Heard(input: MessageRef, options?: CallOptions): Promise<void>;
 	List(input: CallQuery, options?: CallOptions): Promise<CallRecord[] | null>;
+	Messages(input: MessageQuery, options?: CallOptions): Promise<Message[] | null>;
+	Recording(input: MessageRef, options?: CallOptions): Promise<string | null>;
 }
 
 // newCalls returns a Calls whose methods call the side that offers it.
 export function newCalls(caller: Caller): Calls {
 	caller.use(CallsAPI, CallsVersion);
 	return {
+		DeleteMessage: (input: MessageRef, options?: CallOptions) => caller.call(CallsAPI + ".DeleteMessage", { value: input }, "none", options) as Promise<void>,
 		Get: (input: string, options?: CallOptions) => caller.call(CallsAPI + ".Get", { value: input }, "value", options) as Promise<CallRecord>,
+		Heard: (input: MessageRef, options?: CallOptions) => caller.call(CallsAPI + ".Heard", { value: input }, "none", options) as Promise<void>,
 		List: (input: CallQuery, options?: CallOptions) => caller.call(CallsAPI + ".List", { value: input }, "value", options) as Promise<CallRecord[] | null>,
+		Messages: (input: MessageQuery, options?: CallOptions) => caller.call(CallsAPI + ".Messages", { value: input }, "value", options) as Promise<Message[] | null>,
+		Recording: (input: MessageRef, options?: CallOptions) => caller.call(CallsAPI + ".Recording", { value: input }, "value", options) as Promise<string | null>,
 	};
 }
 
@@ -775,8 +803,12 @@ export function implementLive(implementation: LiveImplementation): Implementatio
 
 // CallsImplementation is Calls as a client implements it, to offer it.
 export interface CallsImplementation {
+	DeleteMessage(input: MessageRef, context: HandlerContext): Promise<void> | void;
 	Get(input: string, context: HandlerContext): Promise<CallRecord> | CallRecord;
+	Heard(input: MessageRef, context: HandlerContext): Promise<void> | void;
 	List(input: CallQuery, context: HandlerContext): Promise<CallRecord[] | null> | CallRecord[] | null;
+	Messages(input: MessageQuery, context: HandlerContext): Promise<Message[] | null> | Message[] | null;
+	Recording(input: MessageRef, context: HandlerContext): Promise<string | null> | string | null;
 }
 
 // implementCalls offers implementation as Calls, to the side that calls it.
@@ -785,8 +817,12 @@ export function implementCalls(implementation: CallsImplementation): Implementat
 		api: CallsAPI,
 		version: CallsVersion,
 		functions: {
+			DeleteMessage: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.DeleteMessage(input as MessageRef, context) },
 			Get: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Get(input as string, context) },
+			Heard: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Heard(input as MessageRef, context) },
 			List: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.List(input as CallQuery, context) },
+			Messages: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Messages(input as MessageQuery, context) },
+			Recording: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Recording(input as MessageRef, context) },
 		},
 	};
 }

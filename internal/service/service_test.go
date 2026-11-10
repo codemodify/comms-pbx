@@ -37,12 +37,13 @@ var svc *service.Service
 
 func start(t *testing.T) pbx {
 	t.Helper()
-	telephony = service.Telephony{Directory: registrar.NewDirectory(), Location: registrar.NewLocation(), Guard: guard.New(guard.Settings{})}
 	ctx := context.Background()
 	folder, err := os.MkdirTemp("", "pbx") // short: a socket's path has at most 108 bytes
 	if err != nil {
 		t.Fatal(err)
 	}
+	telephony = service.Telephony{Directory: registrar.NewDirectory(), Location: registrar.NewLocation(), Guard: guard.New(guard.Settings{}),
+		Voicemail: filepath.Join(folder, "voicemail")}
 	t.Cleanup(func() { os.RemoveAll(folder) })
 	db, err = store.Open(ctx, filepath.Join(folder, "pbx.db"))
 	if err != nil {

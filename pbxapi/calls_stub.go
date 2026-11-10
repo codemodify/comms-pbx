@@ -30,3 +30,23 @@ func (thisRef callsStub) Get(ctx context.Context, in string) (CallRecord, error)
 	err := thisRef.caller.Invoke(ctx, callsAPI+".Get", in, &out)
 	return out, err
 }
+
+func (thisRef callsStub) Messages(ctx context.Context, in MessageQuery) ([]Message, error) {
+	var out []Message
+	err := thisRef.caller.Invoke(ctx, callsAPI+".Messages", in, &out)
+	return out, err
+}
+
+func (thisRef callsStub) Recording(ctx context.Context, in MessageRef) ([]byte, error) {
+	var out []byte
+	err := thisRef.caller.Invoke(ctx, callsAPI+".Recording", in, &out)
+	return out, err
+}
+
+func (thisRef callsStub) Heard(ctx context.Context, in MessageRef) error {
+	return thisRef.caller.Invoke(ctx, callsAPI+".Heard", in, nil)
+}
+
+func (thisRef callsStub) DeleteMessage(ctx context.Context, in MessageRef) error {
+	return thisRef.caller.Invoke(ctx, callsAPI+".DeleteMessage", in, nil)
+}

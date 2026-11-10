@@ -221,7 +221,10 @@ func (thisRef *tui) main() {
 		thisRef.pages = append(thisRef.pages, newObjects(thisRef), newCheck(thisRef), newTrace(thisRef), newUsers(thisRef))
 	}
 	if thisRef.tenant.ID != "" || staff {
-		thisRef.pages = append(thisRef.pages, newCalls(thisRef), newPhones(thisRef))
+		thisRef.pages = append(thisRef.pages, newCalls(thisRef), newVoicemail(thisRef), newPhones(thisRef))
+	}
+	if staff {
+		thisRef.pages = append(thisRef.pages, newTrunks(thisRef))
 	}
 	if role == pbxapi.RoleProvider || role == pbxapi.RoleAdmin {
 		thisRef.pages = append(thisRef.pages, newAudit(thisRef))

@@ -183,7 +183,8 @@ function start(): void {
 	const staff = ["provider", "admin", "operator"].includes(me.role);
 	pages = [];
 	if (staff) pages.push(objectsPage(), checkPage(), tracePage(), usersPage());
-	if (staff || tenant) pages.push(callsPage(), phonesPage());
+	if (staff || tenant) pages.push(callsPage(), voicemailPage(), phonesPage());
+	if (staff) pages.push(trunksPage());
 	if (me.role === "provider" || me.role === "admin") pages.push(auditPage());
 	if (me.role === "provider") pages.push(tenantsPage());
 	if (!me.local) pages.push(mePage());
@@ -630,6 +631,68 @@ function reach(r: api.Registration): string {
 		case "unreachable": return "no answer";
 	}
 	return "";
+}
+
+// voicemailPage is the messages the caller may see: staff every box of
+// the tenant, users their own; played here, from pbxd's WAV.
+function voicemailPage(): Page {
+	const element = h("div");
+	const player = h("audio", { controls: "" }) as HTMLAudioElement;
+	player.hidden = true;
+	let playing = "";
+	const play = async (m: api.Message) => {
+		const wav = await calls.Recording({ tenantId: tenant!.id, boxId: m.boxId, id: m.id });
+		const bytes = Uint8Array.from(atob(wav ?? ""), (c) => c.charCodeAt(0));
+		if (playing) URL.revokeObjectURL(playing);
+		playing = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+		player.src = playing;
+		player.hidden = false;
+		// a browser refusing to start it unasked leaves its play button
+		await player.play().catch(() => {});
+	};
+	const remove = async (m: api.Message) => {
+		if (!confirm(`Delete the message from ${m.from} of ${new Date(m.at).toLocaleString()}?`)) return;
+		await calls.DeleteMessage({ tenantId: tenant!.id, boxId: m.boxId, id: m.id });
+	};
+	const button = (label: string, run: () => Promise<void>) => h("button", { type: "button", click: (event: Event) => {
+		event.stopPropagation();
+		run().catch((error) => toast(message(error), "failure"));
+	} }, label);
+	return {
+		title: "Voicemail", element, refresh: async () => {
+			if (!tenant) return;
+			const [list, boxes] = await Promise.all([calls.Messages({ tenantId: tenant.id }), config.List({ tenantId: tenant.id, kind: "voicemail" }).catch(() => [])]);
+			const names = new Map((boxes ?? []).map((b) => [b.id ?? "", b.name]));
+			const messages = list ?? [];
+			const fresh = messages.filter((m) => m.new).length;
+			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, fresh ? `Voicemail: ${fresh} new` : "Voicemail")), player,
+				messages.length === 0 ? h("p", { class: "muted" }, "No messages.") :
+					table(["Box", "From", "When", "Length", "", ""], messages,
+						(m) => [names.get(m.boxId) ?? m.boxId, m.from, new Date(m.at).toLocaleString(), length(m.seconds), m.new ? "new" : "",
+							h("span", {}, button("Play", () => play(m)), " ", button("Delete", () => remove(m)))]));
+		},
+	};
+}
+
+// length is a message's length: internal/link's Length.
+function length(seconds: number): string {
+	return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
+
+// trunksPage is how the tenant's trunks stand.
+function trunksPage(): Page {
+	const element = h("div");
+	return {
+		title: "Trunks", element, refresh: async () => {
+			if (!tenant) return;
+			const [list, trunks] = await Promise.all([live.Trunks(tenant.id), config.List({ tenantId: tenant.id, kind: "trunk" })]);
+			const names = new Map((trunks ?? []).map((t) => [t.id ?? "", t.name]));
+			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, "Trunks")),
+				(list ?? []).length === 0 ? h("p", { class: "muted" }, "No trunk is enabled.") :
+					table(["Trunk", "State", "", "From"], list ?? [],
+						(s) => [names.get(s.trunkId) ?? s.trunkId, s.state, s.detail ?? "", (s.addresses ?? []).join(", ")]));
+		},
+	};
 }
 
 function phonesPage(): Page {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,7 +117,7 @@ func TestLocalAdministratorTracesAndEdits(t *testing.T) {
 	for _, p := range g.pages {
 		titles = append(titles, p.title)
 	}
-	if strings.Join(titles, ",") != "PBX,Check,Trace,Users,Calls,Phones,Audit,Tenants" {
+	if strings.Join(titles, ",") != "PBX,Check,Trace,Users,Calls,Voicemail,Phones,Trunks,Audit,Tenants" {
 		t.Fatalf("pages %v", titles)
 	}
 	objects := g.pages[0].impl.(*objectsPage)
@@ -147,8 +148,9 @@ func TestLocalAdministratorTracesAndEdits(t *testing.T) {
 	wait(t, application, "the change shown", func() bool { return objects.table.CellText(2, 1) == "Robert" })
 
 	// Tenants: the numbers and phones the office's import took
-	g.tabs.Select(7)
-	tenants := g.pages[7].impl.(*widgets.TableView)
+	index := slices.Index(titles, "Tenants")
+	g.tabs.Select(index)
+	tenants := g.pages[index].impl.(*widgets.TableView)
 	want := "+12125550100..1 (2 DIDs); 805ec0123456, 805ec0123457 (2 MACs)"
 	wait(t, application, "acme's numbers", func() bool { return tenants.RowCount == 1 && tenants.CellText(0, 2) == want })
 }

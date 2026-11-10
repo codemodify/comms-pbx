@@ -34,8 +34,9 @@ func Handler(clients string) (http.Handler, error) {
 		return nil, err
 	}
 	configuration, _ := json.Marshal(map[string]string{"clients": clients})
-	// the page runs only its own script and talks only to pbxd
-	policy := "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+	// the page runs only its own script and talks only to pbxd; it plays
+	// voicemail from blob: URLs it makes of what pbxd sends
+	policy := "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; " +
 		"connect-src 'self' " + target.Scheme + "://" + target.Host + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 	secure := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
