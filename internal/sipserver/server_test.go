@@ -45,7 +45,7 @@ func newWorldWith(t *testing.T, change func(*Settings)) *world {
 		return pbxapi.Object{ID: id, TenantID: "t-acme", Kind: pbxapi.KindDevice,
 			Device: &pbxapi.Device{ExtensionID: "e-" + id, Username: username, Secret: secret, Digest: digest, AllowFrom: allow, MaxContacts: 2}}
 	}
-	directory.Load("t-acme", "acme", []pbxapi.Object{device("d1", "alice201", ""), device("d2", "bob202", pbxapi.DigestMD5), device("d3", "carol203", "", "10.0.0.0/8")})
+	directory.Load("t-acme", "acme", []pbxapi.Object{device("d1", "alice201", ""), device("d2", "bob202", pbxapi.DigestMD5), device("d3", "carol203", "", "10.0.0.0/8"), device("d4", "dave204", "")})
 	settings := Settings{
 		Listen:    []string{"udp://:5060", "tcp://:5060"},
 		Domains:   registrar.Domains{Base: "pbx.example.com"},

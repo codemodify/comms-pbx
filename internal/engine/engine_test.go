@@ -188,8 +188,8 @@ func TestBusyAndDND(t *testing.T) {
 	// support (2) is bob, whose busy calls hang up; alice's go to her box
 	s := &script{digits: []string{"2"}, ring: func([]string) (string, error) { return "", ErrBusy }}
 	call(t, s, nil)
-	if !strings.HasPrefix(s.end, "hangup") {
-		t.Fatalf("bob busy: %s", s.end)
+	if !strings.HasPrefix(s.end, "hangup") || s.hungUp != "busy" {
+		t.Fatalf("bob busy: %s, the caller told %q", s.end, s.hungUp)
 	}
 	s = &script{digits: []string{"201"}}
 	call(t, s, func(o map[string]pbxapi.Object) {

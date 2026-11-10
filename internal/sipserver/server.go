@@ -97,6 +97,7 @@ type Server struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 	qualify  sync.Mutex // one qualifying round at a time
+	legs     sync.Map   // *leg: the calls' legs, which a Replaces may name
 }
 
 // Start opens the listeners and serves.

@@ -28,6 +28,7 @@ func office() []pbxapi.Object {
 	}
 	return []pbxapi.Object{
 		extension("e-d1", "201", "Alice", ""), extension("e-d2", "202", "Bob", ""), extension("e-d3", "203", "Carol", "vm-carol"),
+		extension("e-d4", "204", "Dave", ""),
 		{ID: "vm-carol", TenantID: "t-acme", Kind: pbxapi.KindVoicemail, Name: "Carol's", Voicemail: &pbxapi.Voicemail{}},
 	}
 }
@@ -192,7 +193,7 @@ func TestCallNotAnswered(t *testing.T) {
 	}
 	// bob busy
 	go func() { incoming(t, bob).Reject(486, "") }()
-	if s := status("202"); s != 480 {
+	if s := status("202"); s != 486 {
 		t.Fatalf("busy: %d", s)
 	}
 	if end := c.end(t); !strings.Contains(end, "202 is busy") {
@@ -248,4 +249,149 @@ func TestVoicemail(t *testing.T) {
 	if info, err := os.Stat(messages[0]); err != nil || info.Size() < 44 {
 		t.Fatalf("the message's file: %v, %v", info, err)
 	}
+}
+
+// answered is a call from caller to number, answered by callee: the
+// caller's dialog and the callee's.
+func answered(t *testing.T, ctx context.Context, caller, callee *siptest.Phone, number string) (*dialog.Dialog, *dialog.Dialog) {
+	t.Helper()
+	invitation, err := caller.Call(ctx, "sip:"+number+"@acme.pbx.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ringing := incoming(t, callee)
+	if err := callee.Accept(ringing); err != nil {
+		t.Fatal(err)
+	}
+	call, response, err := invitation.Wait(ctx)
+	if err != nil {
+		t.Fatalf("calling %s: %v, %v", number, response, err)
+	}
+	return call, ringing
+}
+
+func ended(t *testing.T, d *dialog.Dialog, who string) {
+	t.Helper()
+	select {
+	case <-d.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s's call goes on", who)
+	}
+}
+
+func goesOn(t *testing.T, d *dialog.Dialog, who string) {
+	t.Helper()
+	select {
+	case <-d.Done():
+		t.Fatalf("%s's call ended: %v", who, d.Err())
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestHold(t *testing.T) {
+	w, c := newCallWorld(t)
+	alice := registered(t, w, "192.0.2.10", "alice201")
+	bob := registered(t, w, "192.0.2.11", "bob202")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	call, _ := answered(t, ctx, alice, bob, "202")
+	held := func() (n int) {
+		w.server.legs.Range(func(key, _ any) bool {
+			if key.(*leg).media.Held() {
+				n++
+			}
+			return true
+		})
+		return n
+	}
+	// bob's leg: what pbxd sends bob (the phones send no audio, so only
+	// the music on hold)
+	var bobLeg *leg
+	w.server.legs.Range(func(key, _ any) bool {
+		if l := key.(*leg); l.number == "202" {
+			bobLeg = l
+		}
+		return true
+	})
+	sent := func() uint64 { return bobLeg.media.Stats().Sent.Packets }
+	if response, err := alice.Hold(ctx, call); err != nil || response.StatusCode != 200 {
+		t.Fatalf("hold: %v, %v", response, err)
+	}
+	if held() != 1 {
+		t.Fatal("alice's leg not held: bob would hear her, not the music")
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := sent(); n < 15 {
+		t.Fatalf("bob was sent %d packets of music in 0.5 s", n)
+	}
+	alice.Resume(ctx, call)
+	if held() != 0 {
+		t.Fatal("still held after resuming")
+	}
+	time.Sleep(100 * time.Millisecond)
+	before := sent()
+	time.Sleep(300 * time.Millisecond)
+	if after := sent(); after != before {
+		t.Fatalf("the music goes on after resuming: %d packets more", after-before)
+	}
+	call.End(ctx)
+	c.end(t)
+}
+
+func TestBlindTransfer(t *testing.T) {
+	w, c := newCallWorld(t)
+	alice := registered(t, w, "192.0.2.10", "alice201")
+	bob := registered(t, w, "192.0.2.11", "bob202")
+	dave := registered(t, w, "192.0.2.14", "dave204")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	aliceCall, bobCall := answered(t, ctx, alice, bob, "202")
+
+	// bob sends alice on to dave
+	if _, err := bob.Transfer(ctx, bobCall, "sip:204@acme.pbx.example.com"); err != nil {
+		t.Fatalf("bob's REFER: %v", err)
+	}
+	ended(t, bobCall, "bob")
+	ringing := incoming(t, dave)
+	if from, _ := ringing.Invite().Request().Header.From(); from.URI.User != "201" {
+		t.Fatalf("dave sees the call from %+v, not alice", from)
+	}
+	if err := dave.Accept(ringing); err != nil {
+		t.Fatal(err)
+	}
+	goesOn(t, aliceCall, "alice")
+	// dave hangs up: alice's call ends
+	ringing.End(ctx)
+	ended(t, aliceCall, "alice")
+	ends := []string{c.end(t), c.end(t)}
+	if !strings.Contains(strings.Join(ends, "\n"), "204 \"Dave\" answers") {
+		t.Fatalf("the calls: %q", ends)
+	}
+}
+
+func TestAttendedTransfer(t *testing.T) {
+	w, c := newCallWorld(t)
+	alice := registered(t, w, "192.0.2.10", "alice201")
+	bob := registered(t, w, "192.0.2.11", "bob202")
+	dave := registered(t, w, "192.0.2.14", "dave204")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	aliceCall, bobCall := answered(t, ctx, alice, bob, "202")
+	// bob holds alice and asks dave first
+	if response, err := bob.Hold(ctx, bobCall); err != nil || response.StatusCode != 200 {
+		t.Fatalf("bob holds: %v, %v", response, err)
+	}
+	consultation, daveCall := answered(t, ctx, bob, dave, "204")
+	if _, err := bob.AttendedTransfer(ctx, bobCall, consultation); err != nil {
+		t.Fatalf("bob's REFER with Replaces: %v", err)
+	}
+	ended(t, bobCall, "bob's first")
+	ended(t, consultation, "bob's second")
+	goesOn(t, aliceCall, "alice")
+	goesOn(t, daveCall, "dave")
+	// alice and dave talk; alice hangs up and dave's call ends
+	aliceCall.End(ctx)
+	ended(t, daveCall, "dave")
+	c.end(t)
+	c.end(t)
 }

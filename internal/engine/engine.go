@@ -132,6 +132,9 @@ type run struct {
 	// out dials under its class of service, so a user's own forward cannot
 	// reach what their class of service forbids.
 	forwarder *pbxapi.Object
+	// cause is why a hangup ends the call when it was not the caller's
+	// choice: "busy" after a busy extension with nowhere else to go.
+	cause string
 }
 
 func (thisRef *Engine) start(ctx context.Context, leg Channel, call Call) *run {
@@ -231,7 +234,7 @@ func (thisRef *run) follow(d pbxapi.Destination) {
 		switch d.Kind {
 		case pbxapi.DestHangup:
 			thisRef.end("hangup", "hung up")
-			thisRef.leg.Hangup("normal")
+			thisRef.leg.Hangup(cmp.Or(thisRef.cause, "normal"))
 			return
 		case pbxapi.DestExternal:
 			if target, ok := thisRef.e.Graph.Dial[d.Number]; ok {
@@ -370,7 +373,11 @@ func (thisRef *run) extension(o pbxapi.Object) (pbxapi.Destination, bool) {
 			thisRef.step(o, o.Kind, "busy: forwarded to %s", e.ForwardBusy)
 			return forward(e.ForwardBusy)
 		}
-		return or(e.OnBusy)
+		d := or(e.OnBusy)
+		if d.Kind == pbxapi.DestHangup {
+			thisRef.cause = "busy"
+		}
+		return d
 	}
 	switch {
 	case e.ForwardAlways != "":

@@ -46,13 +46,13 @@ func (thisRef *Server) call(transaction *sip.ServerTransaction, credential regis
 		_ = transaction.Reply(488, "An offer is needed")
 		return
 	}
-	caller := &leg{server: thisRef}
+	caller := thisRef.newLeg(credential.TenantID)
 	d, err := dialog.Answer(transaction, thisRef.dialogSettings(caller))
 	if err != nil {
 		_ = transaction.Reply(500, "")
 		return
 	}
-	caller.dialog = d
+	caller.setDialog(d)
 	m, answer, err := settings.Media.Answer(request.Body, thisRef.mediaAddress(transaction.Flow()))
 	if err != nil {
 		status := 500
@@ -84,11 +84,9 @@ func (thisRef *Server) call(transaction *sip.ServerTransaction, credential regis
 		return
 	}
 	extension := call.Extension
-	caller.domain = request.URI.Host
-	caller.name = extension.Name
-	caller.number = extension.Number
+	caller.domain, caller.name, caller.number, caller.extensionID = request.URI.Host, extension.Name, extension.Number, extension.ID
 	e.Dialer = &dialer{server: thisRef, caller: caller, domain: request.URI.Host}
-	e.Bridger = bridger{}
+	e.Bridger = bridger{server: thisRef}
 	e.Voicemail = voicemail{server: thisRef, tenantID: credential.TenantID}
 	if thisRef.settings.Log != nil {
 		thisRef.settings.Log.Infof("call from %s (%s) to %s", extension.Number, credential.Username, to)
@@ -117,17 +115,48 @@ func (thisRef *Server) dialogSettings(l *leg) dialog.Settings {
 
 // leg is a call leg over SIP: the engine's Channel.
 type leg struct {
-	server *Server
-	dialog *dialog.Dialog
-	media  *media.Leg
-	answer []byte // the caller's: pbxd's SDP answer, sent with the 200
+	server   *Server
+	tenantID string
+	dialog   *dialog.Dialog
+	media    *media.Leg
+	answer   []byte // the caller's: pbxd's SDP answer, sent with the 200
 
-	domain, name, number string // the caller's, for the INVITEs it makes
+	// who is on the leg, for the INVITEs made for it (a transfer's) and
+	// for transfers it makes
+	domain, name, number, extensionID string
+
+	refers  chan referral  // REFERs taken, for its bridge
+	handoff chan chan *leg // an attended transfer asking its bridge for the other side
 
 	mutex    sync.Mutex
 	answered bool
 	ringing  bool
 	ended    bool
+	other    *leg // the leg it is bridged with
+}
+
+// newLeg is a leg of tenantID's.
+func (thisRef *Server) newLeg(tenantID string) *leg {
+	return &leg{server: thisRef, tenantID: tenantID, refers: make(chan referral), handoff: make(chan chan *leg)}
+}
+
+// setDialog gives the leg its dialog, and keeps it among the legs a
+// Replaces can name.
+func (thisRef *leg) setDialog(d *dialog.Dialog) {
+	thisRef.dialog = d
+	thisRef.server.legs.Store(thisRef, struct{}{})
+}
+
+func (thisRef *leg) partner() *leg {
+	thisRef.mutex.Lock()
+	defer thisRef.mutex.Unlock()
+	return thisRef.other
+}
+
+func (thisRef *leg) setPartner(other *leg) {
+	thisRef.mutex.Lock()
+	defer thisRef.mutex.Unlock()
+	thisRef.other = other
 }
 
 // Answer sends the 200 with pbxd's answer.
@@ -173,6 +202,7 @@ func (thisRef *leg) Hangup(cause string) {
 	thisRef.ended = true
 	answered := thisRef.answered
 	thisRef.mutex.Unlock()
+	thisRef.server.legs.Delete(thisRef)
 	if answered {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -199,8 +229,8 @@ func finalFor(cause string) (int, string) {
 }
 
 // request answers what comes within a leg's dialog: a re-INVITE or UPDATE
-// with an offer (hold, resume, a new address) from its media, REFER not
-// yet (transfers).
+// with an offer (hold, resume, a new address) from its media, a REFER
+// (a transfer) by its bridge.
 func (thisRef *leg) request(d *dialog.Dialog, transaction *sip.ServerTransaction) {
 	request := transaction.Request()
 	switch request.Method {
@@ -225,6 +255,8 @@ func (thisRef *leg) request(d *dialog.Dialog, transaction *sip.ServerTransaction
 		response.Header.Set("Content-Type", "application/sdp")
 		response.Body = body
 		_ = d.Respond(transaction, response)
+	case sip.REFER:
+		thisRef.refer(d, transaction)
 	case sip.OPTIONS, sip.INFO:
 		_ = d.Respond(transaction, d.NewResponse(transaction, 200, ""))
 	default:
@@ -257,7 +289,8 @@ func (thisRef *dialer) Ring(ctx context.Context, call engine.Call, targets []eng
 	if len(phones) == 0 {
 		return nil, engine.ErrUnavailable
 	}
-	callee := &leg{server: server}
+	callee := server.newLeg(thisRef.caller.tenantID)
+	callee.domain = thisRef.domain
 	m, offer, err := server.settings.Media.Offer(thisRef.caller.media.Address(), thisRef.caller.media)
 	if err != nil {
 		return nil, engine.ErrUnavailable
@@ -310,8 +343,16 @@ func (thisRef *dialer) Ring(ctx context.Context, call engine.Call, targets []eng
 		}
 		return nil, engine.ErrNoAnswer
 	}
-	callee.dialog = d
+	callee.setDialog(d)
 	callee.answered = true
+	for _, phone := range phones {
+		if phone.binding.Contact == d.Target().String() || len(phones) == 1 {
+			callee.name, callee.number, callee.extensionID = phone.extension.Name, phone.extension.Number, phone.extension.ID
+		}
+	}
+	if callee.extensionID == "" { // a phone whose Contact changed: the first extension rung
+		callee.name, callee.number, callee.extensionID = phones[0].extension.Name, phones[0].extension.Number, phones[0].extension.ID
+	}
 	if err := m.Answered(response.Body); err != nil {
 		callee.Hangup("normal")
 		m.Close()
@@ -320,32 +361,18 @@ func (thisRef *dialer) Ring(ctx context.Context, call engine.Call, targets []eng
 	return callee, nil
 }
 
-// bridger relays two SIP legs' media until either hangs up, then hangs up
-// the other.
-type bridger struct{}
+// bridger joins two SIP legs (transfer.go's bridge) until the call is
+// over: its context is the caller's, which a transfer outlives, so the
+// bridge follows the legs' dialogs alone.
+type bridger struct{ server *Server }
 
-func (bridger) Bridge(ctx context.Context, a, b engine.Channel) error {
+func (thisRef bridger) Bridge(_ context.Context, a, b engine.Channel) error {
 	x, ok1 := a.(*leg)
 	y, ok2 := b.(*leg)
 	if !ok1 || !ok2 {
 		return errors.New("sipserver: legs of another kind")
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() {
-		select {
-		case <-x.dialog.Done():
-		case <-y.dialog.Done():
-		case <-ctx.Done():
-		}
-		cancel()
-	}()
-	media.Bridge(ctx, x.media, y.media)
-	x.Hangup("normal")
-	y.Hangup("normal")
-	if y.media != x.media {
-		y.media.Close()
-	}
+	thisRef.server.bridge(x, y)
 	return nil
 }
 

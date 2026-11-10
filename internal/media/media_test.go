@@ -12,6 +12,7 @@ import (
 	"github.com/codemodify/comms-pbx/pbxapi"
 	spec "goframework.io/codecs-audio-spec"
 	wav "goframework.io/codecs-container-wav"
+	sdp "goframework.io/networking-sdp"
 )
 
 var loopback = netip.MustParseAddr("127.0.0.1")
@@ -179,5 +180,45 @@ func TestTone(t *testing.T) {
 	ring, err := Tone("400+450", "0.4 on 0.2 off 0.4 on 2.0 off", 3*time.Second)
 	if err != nil || len(ring) != 3*Rate {
 		t.Fatalf("a repeating tone cut at 3 s: %d samples, %v", len(ring), err)
+	}
+}
+
+func TestHold(t *testing.T) {
+	m := New(Settings{First: 34000, Last: 34999, Prompts: t.TempDir()})
+	defer m.Close()
+	phone, leg := call(t, m)
+	ctx := context.Background()
+	if leg.Held() {
+		t.Fatal("held from the start")
+	}
+	// the phone holds: a re-offer of sendonly
+	held := phone.local.Reoffer(sdp.Hold)
+	if _, err := leg.Reoffer(held.AppendTo(nil)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-leg.Holding():
+	case <-time.After(time.Second):
+		t.Fatal("no change told")
+	}
+	if !leg.Held() {
+		t.Fatal("not held after sendonly")
+	}
+	resumed := held.Reoffer(sdp.Resume)
+	if _, err := leg.Reoffer(resumed.AppendTo(nil)); err != nil || leg.Held() {
+		t.Fatalf("resumed: held %v, %v", leg.Held(), err)
+	}
+	<-leg.Holding()
+
+	// music on hold: hold.wav, again and again
+	writeWAV(t, filepath.Join(m.settings.Prompts, "hold.wav"), 8000, 4000)
+	stop := leg.Music()
+	recording := filepath.Join(t.TempDir(), "music.wav")
+	if _, err := phone.Record(ctx, recording, 1500*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if n := loud(t, recording); n < Rate/2 {
+		t.Fatalf("1.5 s of a looping half-second: %d loud samples", n)
 	}
 }

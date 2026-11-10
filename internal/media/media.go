@@ -11,6 +11,7 @@
 package media
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,6 +57,10 @@ type Settings struct {
 	First, Last int
 	// Prompts is the folder a prompt's relative File is found in.
 	Prompts string
+	// Hold is the music on hold, a WAV file in Prompts ("hold.wav" by
+	// default); without it, a held caller hears a short beep every ten
+	// seconds.
+	Hold string
 }
 
 // Media makes legs and paces what they play.
@@ -110,6 +115,8 @@ type Leg struct {
 	digits   chan rune
 	reading  sync.Once
 	closed   chan struct{}
+	held     bool          // the other side put the leg on hold: it neither takes audio nor sends any worth hearing
+	holding  chan struct{} // told each change of held
 }
 
 func (thisRef *Media) newLeg(address netip.Addr) (*Leg, error) {
@@ -123,7 +130,7 @@ func (thisRef *Media) newLeg(address netip.Addr) (*Leg, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Leg{media: thisRef, address: address, session: session, digits: make(chan rune, 32), closed: make(chan struct{})}, nil
+	return &Leg{media: thisRef, address: address, session: session, digits: make(chan rune, 32), closed: make(chan struct{}), holding: make(chan struct{}, 1)}, nil
 }
 
 // Answer makes the leg of a call received: offer is the caller's SDP,
@@ -245,6 +252,14 @@ func (thisRef *Leg) agree(local, remote *sdp.Session) error {
 	thisRef.session.SetRemote(stream.Remote, stream.RemoteRTCP)
 	thisRef.mutex.Lock()
 	thisRef.stream, thisRef.events, thisRef.sendEvents = stream, events, sendEvents
+	if held := !stream.Send; held != thisRef.held {
+		// sendonly or inactive from the other side, or c=0.0.0.0: on hold
+		thisRef.held = held
+		select {
+		case thisRef.holding <- struct{}{}:
+		default:
+		}
+	}
 	thisRef.law = g711.ULaw
 	if audio.Name == sdp.PCMA.Name {
 		thisRef.law = g711.ALaw
@@ -307,22 +322,55 @@ func (thisRef *Leg) read() {
 
 // Bridge relays a's and b's packets to each other until ctx ends.
 func Bridge(ctx context.Context, a, b *Leg) {
-	a.mutex.Lock()
-	aStream := a.stream
-	a.mutex.Unlock()
-	b.mutex.Lock()
-	bStream := b.stream
-	b.mutex.Unlock()
-	if aStream == nil || bStream == nil {
-		<-ctx.Done()
+	Relay(a, b)
+	Relay(b, a)
+	<-ctx.Done()
+	Unrelay(a)
+	Unrelay(b)
+}
+
+// Relay sends what from receives on to to, without decoding, its payload
+// types mapped by what each agreed, from now on.
+func Relay(from, to *Leg) {
+	from.mutex.Lock()
+	fromStream := from.stream
+	from.mutex.Unlock()
+	to.mutex.Lock()
+	toStream := to.stream
+	to.mutex.Unlock()
+	if fromStream == nil || toStream == nil {
 		return
 	}
-	forward, backward := sdp.Map(aStream, bStream), sdp.Map(bStream, aStream)
-	a.relay.Store(rtp.NewTranslator(b.session, &forward))
-	b.relay.Store(rtp.NewTranslator(a.session, &backward))
-	<-ctx.Done()
-	a.relay.Store(nil)
-	b.relay.Store(nil)
+	translation := sdp.Map(fromStream, toStream)
+	from.relay.Store(rtp.NewTranslator(to.session, &translation))
+}
+
+// Unrelay stops relaying what from receives.
+func Unrelay(from *Leg) { from.relay.Store(nil) }
+
+// Held says whether the other side put the leg on hold.
+func (thisRef *Leg) Held() bool {
+	thisRef.mutex.Lock()
+	defer thisRef.mutex.Unlock()
+	return thisRef.held
+}
+
+// Holding tells each change of Held.
+func (thisRef *Leg) Holding() <-chan struct{} { return thisRef.holding }
+
+// Music plays the music on hold to the leg, again and again, until stop.
+func (thisRef *Leg) Music() (stop func()) {
+	samples, err := thisRef.media.load(cmp.Or(thisRef.media.settings.Hold, "hold.wav"))
+	if err != nil {
+		if samples, err = Tone("440", "0.25 on 9.75 off", 10*time.Second); err != nil {
+			return func() {}
+		}
+	}
+	thisRef.mutex.Lock()
+	law := thisRef.law
+	thisRef.mutex.Unlock()
+	entry := thisRef.media.clock.Add(thisRef.session, &player{samples: samples, law: law, done: make(chan struct{}), loop: true})
+	return entry.Remove
 }
 
 // Play plays prompt to the leg; interruptible, the first digit pressed
@@ -373,9 +421,13 @@ type player struct {
 	law     g711.Law
 	done    chan struct{}
 	ended   bool
+	loop    bool
 }
 
 func (thisRef *player) Next(f *rtp.Frame) bool {
+	if thisRef.loop && thisRef.at >= len(thisRef.samples) && len(thisRef.samples) > 0 {
+		thisRef.at = 0
+	}
 	if thisRef.at >= len(thisRef.samples) {
 		if !thisRef.ended {
 			thisRef.ended = true

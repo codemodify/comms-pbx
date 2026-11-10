@@ -50,10 +50,12 @@ on the local [goframework.io](https://goframework.io).
   networking-rtp without decoding (G.711), IVRs and announcements play
   their prompts (WAV files in the data folder's `prompts/`, resampled to
   8 kHz) and gather digits, voicemail records the caller into the data
-  folder's `voicemail/`, hold by re-INVITE, forwarding and do not
-  disturb as configured, and each call recorded (Calls pages). Not yet:
-  transfers, music on hold, trunks (milestone 5), browser calls (WebRTC),
-  G.722 and Opus.
+  folder's `voicemail/`, hold with music (the prompts folder's
+  `hold.wav`, else a beep every ten seconds), blind and attended
+  transfer from the phones (REFER, with Replaces), forwarding and do not
+  disturb as configured, busy callers told so (486), and each call
+  recorded (Calls pages). Not yet: trunks (milestone 5), browser calls
+  (WebRTC), G.722 and Opus, SRTP.
 
 ## Build
 
