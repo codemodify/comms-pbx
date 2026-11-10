@@ -6,6 +6,14 @@ stands, and what comes next. Read this first, then
 [docs/design.md](docs/design.md) (the decisions D1–D15 and the
 progress table) and [goframework-gaps.md](goframework-gaps.md).
 
+> **Since 2026-11-09 goframework-gaps.md is retired** (its last version is at
+> a5d9d22; a "goframework-gaps.md #N" in the code or the docs means that file).
+> What comms-pbx needs from the framework, and what it still has to adopt,
+> is in the framework's one ledger, `/home/user/go/src/goframework.io/app-requests.md`.
+> New needs go by message to the framework session, with a row added
+> there (../CLAUDE.md, "The loop"). Read every "log a gap in
+> goframework-gaps.md" below that way.
+
 ## What it is
 
 An IP PBX in Go to replace Asterisk and FreePBX: one daemon (`pbxd`)

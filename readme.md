@@ -6,7 +6,7 @@ on the local [goframework.io](https://goframework.io).
 
 - What a PBX is and does: [docs/research/pbx.md](docs/research/pbx.md)
 - What was decided, and the build plan: [docs/design.md](docs/design.md)
-- What goframework.io lacks for it: [goframework-gaps.md](goframework-gaps.md)
+- What goframework.io lacks for it: goframework's one ledger of app requests (`goframework.io/app-requests.md`)
 - Pinned for later: [todo](todo)
 - Picking the work up: [handover.md](handover.md)
 
