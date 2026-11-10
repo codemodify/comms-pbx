@@ -25,9 +25,10 @@ on the local [goframework.io](https://goframework.io).
   providers, and each user's own page (do not disturb, forwarding,
   voicemail PIN, password); signs in over the network and keeps its
   token; refreshes as pbxd reports changes.
-- The web UI, served by pbxd: the same pages as the terminal UI, in a
+- The web UI, `pbx-wui`: the same pages as the terminal UI, in a
   browser (plain TypeScript on goframework's TypeScript client, its stubs
-  generated from pbxapi; a strict Content-Security-Policy).
+  generated from pbxapi; a strict Content-Security-Policy). pbx-wui serves
+  the page and passes its WebSocket on to pbxd.
 - The desktop UI, `pbx-gui`, on goframework's desktop-ui: the same pages
   in a window (Wayland, X11, Windows, macOS); `--headless` paints it into
   a PNG.
@@ -77,7 +78,7 @@ on the local [goframework.io](https://goframework.io).
 
 ```sh
 python3 ~/go/src/goframework.io/tools/app-workspace.py .   # once: go.work over the local goframework
-./build.sh                                                 # bin/pbxd, bin/pbxctl, bin/pbx-tui, bin/pbx-gui
+./build.sh                                                 # bin/pbxd, bin/pbxctl, bin/pbx-tui, bin/pbx-gui, bin/pbx-wui
 ./build.sh web                                             # the web UI's page too (tsc, esbuild)
 GOPROXY=off go test ./...
 ```
@@ -158,18 +159,29 @@ bin/pbxctl trace --tenant acme --to +12125550100 --at 2026-12-25T10:00:00-05:00
 bin/pbxctl trace --tenant acme --extension 202 --to 9011493012345
 ```
 
-The web UI: give pbxd a WebSocket listener and a page listener in
-`pbxd.json`, and open http://127.0.0.1:7480:
+The web UI: give pbxd a WebSocket listener, and the web UI's address in
+its `"wui"`, in `pbxd.json`; run `bin/pbx-wui` beside it, and open
+http://127.0.0.1:7480:
 
 ```json
 {
   "listen": ["unix:///run/user/1000/comms-pbx/pbxd.sock", "ws://127.0.0.1:7444/clients"],
-  "web": {"listen": "127.0.0.1:7480"}
+  "wui": {"listen": "127.0.0.1:7480"}
 }
 ```
 
-(On a server: `"wss://0.0.0.0:7444/clients"`, `"web": {"listen": ":443",
-"url": "https://pbx.example.com"}` and `"tls"`.)
+pbx-wui serves the page at `127.0.0.1:7480` and passes its WebSocket
+(`/clients`, beside the page) on to `ws://127.0.0.1:7444/clients`, by
+default; `pbx-wui.json` in the same config folder changes them
+(`listen`, `daemon`, `hosts`, `tls`). It answers only to its own names
+(421 to any other: a site whose name was pointed at the server) and
+passes on only its own page's WebSocket (403); pbxd checks the page's
+origin again, against `origins` and those of its `"wui"`'s `listen` and
+`hosts`, so the names go in both files. On a server: pbx-wui.json
+`{"listen": ":443", "hosts": ["pbx.example.com"], "tls": {"certificate":
+"…", "key": "…"}}`, and the same `listen` and `hosts` in pbxd.json's
+`"wui"`. pbxd no longer serves the page: its `"web"` is refused, saying
+what replaces it.
 
 Or in a window: `bin/pbx-gui`, the same flags as the TUI. Or in a terminal: `bin/pbx-tui` (on pbxd's machine), `bin/pbx-tui --daemon
 wss://pbx.example.com:7444/clients` (elsewhere; it asks to sign in).

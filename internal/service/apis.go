@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,13 @@ func (thisRef authAPI) SignIn(ctx context.Context, in pbxapi.SignInInput) (pbxap
 		}
 	}
 	keys := []string{"login:" + username + "@" + slug, "address:" + address}
+	// R47: through pbx-wui every browser comes from pbx-wui's address, on
+	// the loopback interface, until clienthost takes the browser's address
+	// from a proxy it trusts: one key for them all would let ten wrong
+	// passwords lock every browser out, so they count by login only
+	if ip, err := netip.ParseAddr(address); err == nil && ip.IsLoopback() {
+		keys = keys[:1]
+	}
 	// the attempt counts as a failure from the start, so that attempts made
 	// at once cannot all pass before any failed
 	if !thisRef.throttle.begin(keys, thisRef.now()) {

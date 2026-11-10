@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the web UI's page into ../../internal/wui/frontend, which pbxd
+# Builds the web UI's page into ../../internal/wui/frontend, which pbx-wui
 # embeds: index.html and app.css as they are, src/main.ts bundled into
 # app.js. Needs tsc and esbuild; goframework's TypeScript client is taken
 # from the workspace ($GOFRAMEWORK, by default ~/go/src/goframework.io)

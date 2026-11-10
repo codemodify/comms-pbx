@@ -1,4 +1,4 @@
-# Handover: comms-pbx (as of 2026-11-09, commit 16ba2fd)
+# Handover: comms-pbx (as of 2026-11-10: e99245c, and the web UI's move uncommitted)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it
@@ -17,8 +17,9 @@ progress table) and [goframework-gaps.md](goframework-gaps.md).
 ## What it is
 
 An IP PBX in Go to replace Asterisk and FreePBX: one daemon (`pbxd`)
-and three UIs (terminal `pbx-tui`, desktop `pbx-gui`, web UI served by
-pbxd), plus `pbxctl` for scripts. Multi-tenant: a provider runs it, and
+and three UIs (terminal `pbx-tui`, desktop `pbx-gui`, web `pbx-wui`,
+which serves the page and passes its WebSocket on to pbxd), plus
+`pbxctl` for scripts. Multi-tenant: a provider runs it, and
 tenants (companies) have admins, operators and users. It is built on
 the local goframework.io workspace at `~/go/src/goframework.io` (last
 checked at framework commit a1555b8).
@@ -52,8 +53,8 @@ checked at framework commit a1555b8).
 python3 ~/go/src/goframework.io/tools/app-workspace.py .   # writes go.work (not committed)
 GOPROXY=off go vet ./...
 GOPROXY=off go test -race ./...      # all packages; service takes ~45 s, the rest seconds
-./build.sh                           # bin/pbxd, pbxctl, pbx-tui, pbx-gui
-./build.sh web                       # rebuilds the web UI into internal/wui/frontend first
+./build.sh                           # bin/pbxd, pbxctl, pbx-tui, pbx-gui, pbx-wui
+./build.sh web                       # rebuilds the web UI into internal/wui/frontend first (tsc and esbuild are local: offline)
 cd pbxapi && GOPROXY=off go generate ./...   # after changing pbxapi: Go and TypeScript stubs
 ```
 
@@ -73,10 +74,14 @@ R=/tmp/pbxtest; mkdir -p $R/config/comms-pbx $R/rt
 export XDG_CONFIG_HOME=$R/config XDG_DATA_HOME=$R/data XDG_STATE_HOME=$R/state XDG_CACHE_HOME=$R/cache XDG_RUNTIME_DIR=$R/rt
 cat > $R/config/comms-pbx/pbxd.json <<'EOF'
 {"listen": ["unix:///tmp/pbxtest/rt/comms-pbx/pbxd.sock", "ws://127.0.0.1:47444/clients"],
- "web": {"listen": "127.0.0.1:47480"},
+ "wui": {"listen": "127.0.0.1:47480"},
  "sip": {"listen": ["udp://127.0.0.1:45060", "tcp://127.0.0.1:45060"], "domain": "pbx.test"}}
 EOF
+cat > $R/config/comms-pbx/pbx-wui.json <<'EOF'
+{"listen": "127.0.0.1:47480", "daemon": "ws://127.0.0.1:47444/clients"}
+EOF
 bin/pbxd &
+bin/pbx-wui &                        # the web UI at http://127.0.0.1:47480
 bin/pbxctl tenants add --slug acme --name "Acme Inc."
 bin/pbxctl objects put --tenant acme < examples/office.json
 bin/pbxctl users add --login root --role provider        # for the web UI's sign-in
@@ -117,7 +122,8 @@ refuses to start while the first holds its lock.
 | `internal/engine` | the call engine (D14): a call's walk through the graph; Trace is the engine on simulated legs |
 | `internal/sipserver` | SIP on networking-sip: registration and digest (`server.go`), calls (`calls.go`), bridge, hold and transfers (`transfer.go`), trunks (`trunks.go`), voicemail and message-waiting (`voicemail.go`) |
 | `internal/media` | RTP legs on networking-rtp and networking-sdp: relay, prompts, digits, recording, music on hold |
-| `internal/registrar`, `guard`, `mailbox`, `cdr`, `lookup`, `auth`, `wui` | the directory and location service, bans and rate limits, voicemail files, call records, HTTP lookups, passwords, the web UI's server |
+| `internal/registrar`, `guard`, `mailbox`, `cdr`, `lookup`, `auth`, `wui` | the directory and location service, bans and rate limits, voicemail files, call records, HTTP lookups, passwords, pbx-wui's server (the page, `/clients` passed on to pbxd) |
+| `wui/` | `pbx-wui`'s main (pbx-wui.json); its page's sources in `wui/web/` |
 | `examples/` | `office.json` (a test office), `program/` (a call-control program) |
 
 ## Where it stands (design D12's milestones)
@@ -142,6 +148,38 @@ refuses to start while the first holds its lock.
 Not checked live: voicemail e-mail against a real SMTP server; pressing
 7 to delete during *97 (siptest phones send no digits); calls in from a
 real provider.
+
+## The web UI as its own program (R30, R38; 2026-11-10, uncommitted)
+
+- `wui/` → `pbx-wui` serves the page from `internal/wui`, on
+  networking-http-server's helpers: `Hosts(LoopbackNames(listen) +
+  hosts)` (421), `SecurityHeaders(wui.Policy)` (PagePolicy plus
+  `media-src 'self' blob:` for voicemail, as the module's readme says to
+  add a directive), `Recover`, the page through `Page` behind `Gzip`
+  (no-cache with a content ETag, 304 on revalidation), and `GET /clients`
+  passed on to pbxd behind `Origins(OriginsOf(listen, hosts...))`, the
+  page's Origin kept. pbx-wui.json: `listen` (127.0.0.1:7480), `daemon`
+  (ws://127.0.0.1:7444/clients, one of pbxd's listeners), `hosts`, `tls`
+  (served over https when given).
+- pbxd's second listener (the page's) is gone, with its own CSP code,
+  `/config.json` and `wui.Origins`. Its `"wui"` object (`listen`,
+  `hosts`) adds `OriginsOf` of them to the clients' `origins`; it needs a
+  ws:// or wss:// listener. An old `"web"` makes pbxd refuse to start,
+  saying what replaces it.
+- The page connects to `/clients` beside it (wss:// on https), no longer
+  to the URL config.json gave. Its token is kept under that URL, so a
+  browser signed in before signs in once more.
+- **R47 (workaround, `internal/service/apis.go`, SignIn):** through
+  pbx-wui every browser reaches pbxd from pbx-wui's loopback address, so
+  sign-ins from a loopback address are throttled by login only (one
+  address key for all would let ten wrong passwords lock every browser
+  out). Drop it once clienthost takes a trusted proxy's forwarded address.
+- Tests: internal/wui's TestOnlyItsOwnPage, TestThePage,
+  TestThePageHasNoInlineScript, TestNamesThatAreNot,
+  TestOnlyThePagesOriginReachesTheDaemon, TestTheDaemonChecksTheOriginToo;
+  daemon's TestTheOriginsAreTheWebUIs; service's
+  TestSignInsThroughTheWebUIAreThrottledByLogin. The headless-Chromium
+  live check was not run in this session.
 
 ## Next steps (proposed to the owner, not yet started)
 

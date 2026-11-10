@@ -1,82 +1,110 @@
-// Package wui serves comms-pbx's web UI from pbxd (design D9): the page
-// built from wui/web into frontend/ (wui/web/build.sh), and config.json
-// telling the page where pbxd's clients connect.
+// Package wui is pbx-wui's HTTP side (design D9; ledger R30, R38): it
+// serves comms-pbx's web UI, the page built from wui/web into frontend/
+// (wui/web/build.sh), and passes the page's WebSocket, at /clients beside
+// it (one origin, one port), on to one of pbxd's ws:// or wss:// clients'
+// listeners, as office-calculator-wui and commander-wui do. pbxd keeps its
+// clients' listeners and SIP only.
 //
-// The page and pbxd's clients are on two listeners until clienthost can
-// be mounted on an application's own HTTP server (comms-chat-team's
-// goframework gap #7); pbxd lists the page's origin among the clients'
-// Origins itself.
+// It answers only to its own names (Config.Listen's and Config.Hosts): a
+// page of another site whose name was pointed at the server (DNS
+// rebinding) is refused, 421 (httpserver.Hosts); and it passes on only its
+// own page's WebSocket: one opened by a page of any other origin is
+// refused, 403 (httpserver.Origins, given httpserver.OriginsOf of the same
+// names). The page's Origin goes on to pbxd, which checks it again against
+// the origins it lists (pbxd.json's origins, and OriginsOf of its "wui"
+// object's listen and hosts: the same names). Clients coming through still
+// sign in, as at any of pbxd's network listeners.
 package wui
 
 import (
 	"embed"
-	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
-	"strings"
 
 	httpserver "goframework.io/networking-http-server"
 )
 
 //go:embed frontend
-var frontend embed.FS
+var embedded embed.FS
 
-// Handler serves the page; clients is the URL the page connects to,
-// "wss://pbx.example.com:7444/clients".
-func Handler(clients string) (http.Handler, error) {
-	files, err := fs.Sub(frontend, "frontend")
+// Files are the page's files: index.html, app.css, app.js and its map.
+var Files, _ = fs.Sub(embedded, "frontend")
+
+// Policy is the page's Content-Security-Policy: PagePolicy, and voicemail
+// played from the blob: URLs the page makes of what pbxd sends, the
+// directive PagePolicy lacks, added as networking-http-server's readme
+// says.
+const Policy = httpserver.PagePolicy + "; media-src 'self' blob:"
+
+// Config is what the server needs.
+type Config struct {
+	// Daemon is pbxd's clients' WebSocket: "ws://127.0.0.1:7444/clients".
+	Daemon string
+	// Page is the page's files (Files).
+	Page fs.FS
+	// Log hears what goes wrong.
+	Log func(format string, v ...any)
+	// Listen is where the server is reached, "127.0.0.1:7480": on the
+	// loopback interface, its names are localhost, 127.0.0.1 and [::1] at
+	// that port (httpserver.LoopbackNames).
+	Listen string
+	// Hosts are more names it answers to ("pbx.example.com"), for a server
+	// reached over the network, through a proxy, or by another name.
+	Hosts []string
+}
+
+// New returns the server's handler. A name in Hosts that is not a Host
+// value (host[:port]) is an error, and so is a server with no names: one
+// listening off the loopback interface with no Hosts.
+func New(config Config) (handler http.Handler, err error) {
+	target, err := url.Parse(config.Daemon)
+	if err != nil || (target.Scheme != "ws" && target.Scheme != "wss") || target.Host == "" {
+		return nil, fmt.Errorf("pbxd's address %q is not a ws:// or wss:// URL", config.Daemon)
+	}
+	if _, err := fs.Stat(config.Page, "index.html"); err != nil {
+		return nil, err
+	}
+	// app.js and app.css keep their names from build to build: none is
+	// hashed, each is revalidated
+	page, err := httpserver.Page(config.Page, httpserver.PageSettings{})
 	if err != nil {
 		return nil, err
 	}
-	target, err := url.Parse(clients)
-	if err != nil {
-		return nil, err
+	defer func() { // Hosts and OriginsOf panic on a name that is not a Host value
+		if problem := recover(); problem != nil {
+			handler, err = nil, fmt.Errorf("the web UI's names (listen %q, hosts %q): %v", config.Listen, config.Hosts, problem)
+		}
+	}()
+	names := append(httpserver.LoopbackNames(config.Listen), config.Hosts...)
+	if len(names) == 0 { // Hosts would refuse every request
+		return nil, fmt.Errorf("the web UI's address %q is not on the loopback interface: give the names it is reached by in hosts", config.Listen)
 	}
-	configuration, _ := json.Marshal(map[string]string{"clients": clients})
-	// the page runs only its own script and talks only to pbxd; it plays
-	// voicemail from blob: URLs it makes of what pbxd sends
-	policy := "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; " +
-		"connect-src 'self' " + target.Scheme + "://" + target.Host + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-	secure := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			header := w.Header()
-			header.Set("Content-Security-Policy", policy)
-			header.Set("X-Content-Type-Options", "nosniff")
-			header.Set("Referrer-Policy", "no-referrer")
-			header.Set("X-Frame-Options", "DENY")
-			if r.URL.Path == "/" || strings.HasSuffix(r.URL.Path, ".json") || strings.HasSuffix(r.URL.Path, ".html") {
-				header.Set("Cache-Control", "no-cache")
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-	mux := httpserver.NewMux(httpserver.Recover(nil), secure, httpserver.Gzip(httpserver.Compression{}))
-	mux.HandleFunc("GET /config.json", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(configuration)
-	})
-	mux.Handle("GET /", http.FileServerFS(files))
+	mux := httpserver.NewMux(httpserver.Hosts(names...), httpserver.SecurityHeaders(Policy), httpserver.Recover(nil))
+	mux.Handle("GET /", httpserver.Gzip(httpserver.Compression{})(page))
+	mux.Handle("GET /clients", httpserver.Origins(httpserver.OriginsOf(config.Listen, config.Hosts...)...)(proxy(target, config.Log)))
 	return mux, nil
 }
 
-// Origins are the origins a browser gives for a page at page: its own, and
-// its twin under localhost or 127.0.0.1.
-func Origins(page string) ([]string, error) {
-	u, err := url.Parse(page)
-	if err != nil {
-		return nil, err
+// proxy passes the page's WebSocket on to pbxd with the page's Origin as
+// the browser sent it, so that pbxd's own check (its Origins) refuses what
+// Origins let through by mistake, 403, which comes back to the browser as
+// it is.
+func proxy(target *url.URL, log func(string, ...any)) http.Handler {
+	upstream := *target
+	upstream.Scheme = map[string]string{"ws": "http", "wss": "https"}[target.Scheme]
+	return &httputil.ReverseProxy{
+		Rewrite: func(request *httputil.ProxyRequest) {
+			request.Out.URL.Scheme, request.Out.URL.Host, request.Out.URL.Path = upstream.Scheme, upstream.Host, upstream.Path
+			request.Out.URL.RawPath = ""
+			request.Out.Host = upstream.Host
+		},
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			log("passing a page's connection on to pbxd: %v", err)
+			http.Error(w, "pbxd cannot be reached", http.StatusBadGateway)
+		},
 	}
-	origins := []string{u.Scheme + "://" + u.Host}
-	host, port := u.Hostname(), u.Port()
-	if port != "" {
-		port = ":" + port
-	}
-	switch host {
-	case "127.0.0.1":
-		origins = append(origins, u.Scheme+"://localhost"+port)
-	case "localhost":
-		origins = append(origins, u.Scheme+"://127.0.0.1"+port)
-	}
-	return origins, nil
 }

@@ -314,6 +314,28 @@ func TestSignInThrottled(t *testing.T) {
 	wantErr(t, "the right password after ten wrong ones", err, pbxapi.ErrTooManyTries)
 }
 
+// Through pbx-wui every browser comes from its loopback address: one
+// login's wrong passwords there do not lock out the others' (R47), while
+// that login stays throttled.
+func TestSignInsThroughTheWebUIAreThrottledByLogin(t *testing.T) {
+	ctx := context.Background()
+	pbx := start(t)
+	local := must(connect(t, pbx.socket, ""))
+	must(local.users.Create(ctx, pbxapi.UserInput{Username: "root", Role: pbxapi.RoleProvider, Password: password}))
+	must(local.users.Create(ctx, pbxapi.UserInput{Username: "ops", Role: pbxapi.RoleProvider, Password: password}))
+	attacker := must(connect(t, pbx.network, ""))
+	for i := 0; i < 10; i++ {
+		_, err := attacker.auth.SignIn(ctx, pbxapi.SignInInput{Login: "root", Password: "wrong password!"})
+		wantErr(t, "a wrong password", err, pbxapi.ErrBadCredentials)
+	}
+	_, err := attacker.auth.SignIn(ctx, pbxapi.SignInInput{Login: "root", Password: password})
+	wantErr(t, "the right password after ten wrong ones", err, pbxapi.ErrTooManyTries)
+	another := must(connect(t, pbx.network, ""))
+	if _, err := another.auth.SignIn(ctx, pbxapi.SignInInput{Login: "ops", Password: password}); err != nil {
+		t.Errorf("another login from the same loopback address: %v", err)
+	}
+}
+
 func TestSignInsAtOnceAreThrottled(t *testing.T) {
 	ctx := context.Background()
 	pbx := start(t)

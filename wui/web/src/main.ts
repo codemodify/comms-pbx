@@ -1,6 +1,7 @@
 // comms-pbx's web UI: the PBX pbxd keeps, in a browser, as the terminal
-// UI shows it. The page asks pbxd where its clients connect
-// (/config.json), signs in there, keeps the token in this browser, and
+// UI shows it. The page connects to pbxd through pbx-wui, which serves it
+// and passes its WebSocket (/clients, beside it) on to pbxd, signs in
+// there, keeps the token in this browser, and
 // shows the pages the caller's role has: the PBX's objects, Check, Trace,
 // Users, Audit, Tenants for providers, and Me for everyone signed in.
 
@@ -38,7 +39,8 @@ function toast(text: string, kind: "info" | "success" | "failure" = "info"): voi
 
 // --- the connection ----------------------------------------------------------
 
-let clientsURL = "";
+// pbxd's clients, through pbx-wui: beside the page, same origin.
+const clientsURL = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/clients";
 let connection: Connection | undefined;
 let auth: api.Auth;
 let system: api.System;
@@ -54,13 +56,6 @@ let tenant: api.Tenant | undefined; // the tenant shown
 const tokenKey = () => "comms-pbx-token " + clientsURL;
 
 async function boot(): Promise<void> {
-	try {
-		const answer = await fetch("config.json", { cache: "no-store" });
-		clientsURL = ((await answer.json()) as { clients: string }).clients;
-	} catch (error) {
-		show(h("p", { class: "error" }, "pbxd's page has no configuration: " + message(error)));
-		return;
-	}
 	await open(localStorage.getItem(tokenKey()) ?? "");
 }
 

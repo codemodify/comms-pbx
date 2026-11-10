@@ -106,6 +106,8 @@ Skills-based routing, queue callback and an outbound dialer are pinned in
                │ management, live state, call control      │ the UI's softphone
                │ goframework app protocol                  │ SIP (UDP/TCP/TLS) + RTP: TUI, GUI
                │ Unix socket locally, wss:// + token       │ SIP over WSS + WebRTC: WUI
+               │ (the WUI's page: pbx-wui, which passes    │
+               │  its WebSocket on to pbxd)                │
                ▼                                           ▼
  ┌──────────────────────────────── pbxd ────────────────────────────────┐
  │ pbxapi: management, call control, events (UIs, program nodes, plugins)│
@@ -114,7 +116,7 @@ Skills-based routing, queue callback and an outbound dialer are pinned in
  │ call engine: legs, bridges, the node graph, queues, parking, features │
  │ SIP: transports, registrar, trunks, dialogs, B2BUA, NAT, bans, limits │
  │ media: RTP/SRTP, ICE/DTLS, codecs, jitter, DTMF, mix, play, record    │
- │ services: voicemail (+ e-mail), provisioning, backups, metrics, WUI   │
+ │ services: voicemail (+ e-mail), provisioning, backups, metrics       │
  └──────────────────────────────────┬───────────────────────────────────┘
                                     │ SIP + RTP
                  desk phones, third-party softphones, SIP trunks
@@ -126,7 +128,10 @@ Skills-based routing, queue callback and an outbound dialer are pinned in
   into separate processes later.
 - **The UIs never touch SIP for management.** They use `pbxapi` through
   goframework's app protocol (Go stubs for the TUI and GUI, TypeScript
-  stubs for the WUI). pbxd serves the WUI's page.
+  stubs for the WUI). The WUI is its own program, `pbx-wui`, as for every
+  app of the suite (the owner, 2026-11-09; ledger R30): it serves the
+  page and passes the page's WebSocket on to pbxd (until 2026-11-10 pbxd
+  served the page on a second listener).
 - **A UI's softphone is a SIP device of the signed-in user.** It gets its
   SIP credentials through `pbxapi` and registers like a desk phone, so
   the call engine treats all of a user's devices the same way.
@@ -158,7 +163,8 @@ The PBX itself, one Go module (office-calculator's layout) built with a
   stubs;
 - `daemon/` → `pbxd`; `ctl/` → `pbxctl` (the API from a shell: bootstrap,
   scripts, tests); `tui/` → `pbx-tui`; `gui/` → `pbx-gui`; and the WUI's
-  page in `wui/web/`, built into pbxd, which serves it (D9);
+  page in `wui/web/`, built into `internal/wui/frontend`, which `wui/`
+  → `pbx-wui` embeds and serves (D9);
 - `internal/...`: store, auth, engine, nodes, registrar, trunks, media
   server, voicemail, cdr, provisioning.
 
