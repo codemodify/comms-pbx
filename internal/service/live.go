@@ -10,12 +10,38 @@ import (
 )
 
 // Telephony are the SIP side's state (internal/sipserver): the credentials
-// of every tenant's devices, where they are registered, and the guard
-// against scanners.
+// of every tenant's devices, where they are registered, the guard against
+// scanners, and the trunks' states.
 type Telephony struct {
 	Directory *registrar.Directory
 	Location  *registrar.Location
 	Guard     *guard.Guard
+	Trunks    TrunkStates
+}
+
+// TrunkStates tell how a tenant's trunks stand (the SIP server).
+type TrunkStates interface {
+	TrunkStates(tenantID string) []pbxapi.TrunkStatus
+}
+
+// SetTrunks gives the service the trunks' states, once the SIP server runs.
+func (thisRef *Service) SetTrunks(trunks TrunkStates) { thisRef.telephony.Trunks = trunks }
+
+func (thisRef liveAPI) Trunks(ctx context.Context, tenantID string) ([]pbxapi.TrunkStatus, error) {
+	p, err := thisRef.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tenantID == "" {
+		tenantID = p.tenantID
+	}
+	if !p.sees(tenantID) {
+		return nil, pbxapi.ErrForbidden
+	}
+	if thisRef.telephony.Trunks == nil {
+		return []pbxapi.TrunkStatus{}, nil
+	}
+	return thisRef.telephony.Trunks.TrunkStates(tenantID), nil
 }
 
 // SetTelephony gives the service the SIP side's state, and loads every
@@ -52,7 +78,11 @@ func (thisRef *Service) reloadDirectory(ctx context.Context, tenantID string) er
 	if err != nil {
 		return err
 	}
-	thisRef.telephony.Directory.Load(tenantID, tenant.Slug, devices)
+	trunks, err := thisRef.store.Objects(ctx, tenantID, pbxapi.KindTrunk)
+	if err != nil {
+		return err
+	}
+	thisRef.telephony.Directory.Load(tenantID, tenant.Slug, append(devices, trunks...))
 	return nil
 }
 

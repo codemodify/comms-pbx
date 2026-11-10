@@ -14,6 +14,7 @@ import (
 	"github.com/codemodify/comms-pbx/internal/engine"
 	"github.com/codemodify/comms-pbx/internal/media"
 	"github.com/codemodify/comms-pbx/internal/model"
+	"github.com/codemodify/comms-pbx/internal/registrar"
 	"github.com/codemodify/comms-pbx/pbxapi"
 	"goframework.io/networking-sip/dialog"
 	"goframework.io/networking-sip/siptest"
@@ -24,9 +25,14 @@ import (
 func office() []pbxapi.Object {
 	extension := func(id, number, name, voicemail string) pbxapi.Object {
 		return pbxapi.Object{ID: id, TenantID: "t-acme", Kind: pbxapi.KindExtension, Number: number, Name: name,
-			Extension: &pbxapi.Extension{RingSeconds: 2, VoicemailID: voicemail}}
+			Extension: &pbxapi.Extension{RingSeconds: 2, VoicemailID: voicemail, OutboundCallerID: "+12125550101"}}
 	}
 	return []pbxapi.Object{
+		provider(),
+		{ID: "did-1", TenantID: "t-acme", Kind: pbxapi.KindDID, Number: "+12125550100", DID: &pbxapi.DID{TrunkID: "trunk-1"}},
+		{ID: "in-1", TenantID: "t-acme", Kind: pbxapi.KindInbound, Name: "main", Inbound: &pbxapi.InboundRoute{DIDID: "did-1", Destination: pbxapi.Destination{Kind: pbxapi.KindExtension, ID: "e-d2"}}},
+		{ID: "out-1", TenantID: "t-acme", Kind: pbxapi.KindOutbound, Name: "national", Outbound: &pbxapi.OutboundRoute{
+			Patterns: []pbxapi.DialPattern{{Prefix: "9", Match: "NXXNXXXXXX", Prepend: "+1"}}, TrunkIDs: []string{"trunk-1"}, Category: pbxapi.CategoryNational}},
 		extension("e-d1", "201", "Alice", ""), extension("e-d2", "202", "Bob", ""), extension("e-d3", "203", "Carol", "vm-carol"),
 		extension("e-d4", "204", "Dave", ""),
 		{ID: "vm-carol", TenantID: "t-acme", Kind: pbxapi.KindVoicemail, Name: "Carol's", Voicemail: &pbxapi.Voicemail{}},
@@ -42,8 +48,10 @@ type calls struct {
 
 func (thisRef *calls) Engine(_ context.Context, call *engine.Call, _ string) (*engine.Engine, error) {
 	g := model.NewGraph(office())
-	extension := g.ByID[call.Extension.ID]
-	call.Extension, call.From = &extension, extension.Number
+	if call.Extension != nil {
+		extension := g.ByID[call.Extension.ID]
+		call.Extension, call.From = &extension, extension.Number
+	}
 	return &engine.Engine{Graph: g, Clock: wallClock{}, Observer: &observer{ends: thisRef.ends}}, nil
 }
 
@@ -394,4 +402,143 @@ func TestAttendedTransfer(t *testing.T) {
 	ended(t, daveCall, "dave")
 	c.end(t)
 	c.end(t)
+}
+
+// provider is acme's IP trunk at 198.51.100.1, which writes numbers
+// without "+".
+func provider() pbxapi.Object {
+	return pbxapi.Object{ID: "trunk-1", TenantID: "t-acme", Kind: pbxapi.KindTrunk, Name: "Provider",
+		Trunk: &pbxapi.Trunk{Mode: pbxapi.TrunkIP, Host: "198.51.100.1", NumberFormat: pbxapi.NumberE164NoPlus}}
+}
+
+func providerPhone(t *testing.T, w *world) *siptest.Phone {
+	t.Helper()
+	phone, err := siptest.NewPhone(w.network, "198.51.100.1", siptest.PhoneSettings{AOR: "sip:15551234567@198.51.100.1", Proxy: "udp://" + pbxAddress + ":5060"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { phone.Stack.Close() })
+	return phone
+}
+
+func waitTrunks(t *testing.T, s *Server, tenantID string, want string) []pbxapi.TrunkStatus {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		states := s.TrunkStates(tenantID)
+		if len(states) > 0 && states[0].State == want {
+			return states
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the trunks: %+v, want %s", states, want)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestTrunkCalls(t *testing.T) {
+	w, c := newCallWorld(t)
+	bob := registered(t, w, "192.0.2.11", "bob202")
+	alice := registered(t, w, "192.0.2.10", "alice201")
+	provider := providerPhone(t, w)
+	if states := waitTrunks(t, w.server, "t-acme", pbxapi.TrunkReady); states[0].Addresses[0] != "198.51.100.1" {
+		t.Fatalf("the IP trunk: %+v", states)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// a call in to the DID, as the provider writes it: to bob
+	invitation, err := provider.Call(ctx, "sip:12125550100@"+pbxAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ringing := incoming(t, bob)
+	if from, _ := ringing.Invite().Request().Header.From(); from.URI.User != "+15551234567" {
+		t.Fatalf("bob sees the call from %+v", from)
+	}
+	bob.Accept(ringing)
+	call, response, err := invitation.Wait(ctx)
+	if err != nil {
+		t.Fatalf("the call in: %v, %v", response, err)
+	}
+	call.End(ctx)
+	if end := c.end(t); !strings.Contains(end, "202 \"Bob\" answers") || !strings.Contains(end, "+12125550100") {
+		t.Fatalf("the call in: %s", end)
+	}
+
+	// a number nobody routes is refused
+	invitation, err = provider.Call(ctx, "sip:12125550999@"+pbxAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, response, _ := invitation.Wait(ctx); response == nil || response.StatusCode != 404 {
+		t.Fatalf("a DID not the tenant's: %v", response)
+	}
+	c.end(t)
+
+	// alice dials out with 9: through the trunk, in its form, her caller ID
+	invitation, err = alice.Call(ctx, "sip:92125550199@acme.pbx.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := incoming(t, provider)
+	request := out.Invite().Request()
+	from, _ := request.Header.From()
+	if request.URI.User != "12125550199" || request.URI.Host != "198.51.100.1" || from.URI.User != "12125550101" || from.Display != "Alice" {
+		t.Fatalf("the provider got %s from %+v", request.URI.String(), from)
+	}
+	provider.Accept(out)
+	if _, response, err := invitation.Wait(ctx); err != nil {
+		t.Fatalf("the call out: %v, %v", response, err)
+	}
+	out.End(ctx)
+	if end := c.end(t); !strings.Contains(end, "out through trunk \"Provider\" as 12125550199") {
+		t.Fatalf("the call out: %s", end)
+	}
+}
+
+func TestTrunkRegistration(t *testing.T) {
+	// the provider is another pbxd: acme's, every domain its own
+	w := newWorldWith(t, func(s *Settings) { s.Domains.Default = "acme" })
+	directory := registrar.NewDirectory()
+	directory.Load("t-two", "two", []pbxapi.Object{{ID: "up", TenantID: "t-two", Kind: pbxapi.KindTrunk, Name: "Up",
+		Trunk: &pbxapi.Trunk{Mode: pbxapi.TrunkRegister, Host: pbxAddress, Username: "alice201", Secret: secret}}})
+	two, err := Start(Settings{Listen: []string{"udp://:5060"}, Directory: directory, Location: registrar.NewLocation(),
+		Qualify: -1, Network: w.network.Host("192.0.2.2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := waitTrunks(t, two, "t-two", pbxapi.TrunkRegistered)
+	if states[0].Expires.Before(time.Now().Add(30 * time.Minute)) {
+		t.Fatalf("registered until %v", states[0].Expires)
+	}
+	if bindings := w.location.Device("d1"); len(bindings) != 1 || bindings[0].Source.Addr() != netip.MustParseAddr("192.0.2.2") {
+		t.Fatalf("the provider's bindings: %+v", bindings)
+	}
+	// the trunk removed: it unregisters
+	directory.Load("t-two", "two", nil)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(w.location.Device("d1")) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the trunk removed stays registered")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := two.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// a wrong secret: failed, with the provider's answer
+	directory = registrar.NewDirectory()
+	directory.Load("t-two", "two", []pbxapi.Object{{ID: "up", TenantID: "t-two", Kind: pbxapi.KindTrunk, Name: "Up",
+		Trunk: &pbxapi.Trunk{Mode: pbxapi.TrunkRegister, Host: pbxAddress, Username: "alice201", Secret: "not the secret at all"}}})
+	two, err = Start(Settings{Listen: []string{"udp://:5060"}, Directory: directory, Location: registrar.NewLocation(),
+		Qualify: -1, Network: w.network.Host("192.0.2.3")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer two.Close()
+	if states := waitTrunks(t, two, "t-two", pbxapi.TrunkFailed); !strings.Contains(states[0].Detail, "401") && !strings.Contains(states[0].Detail, "refused") {
+		t.Fatalf("a wrong secret: %+v", states)
+	}
 }

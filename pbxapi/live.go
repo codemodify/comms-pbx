@@ -17,7 +17,33 @@ type Live interface {
 	Bans(ctx context.Context) ([]Ban, error)
 	// Unban lifts a ban (providers).
 	Unban(ctx context.Context, address string) error
+	// Trunks are a tenant's trunks as pbxd reaches them (admins and
+	// operators): a registering trunk's registration, an IP trunk's
+	// addresses.
+	Trunks(ctx context.Context, tenantID string) ([]TrunkStatus, error)
 }
+
+// TrunkStatus is a trunk's state.
+type TrunkStatus struct {
+	TrunkID string `json:"trunkId"`
+	// State is TrunkRegistered, TrunkRegistering, TrunkFailed (a
+	// registering trunk's), or TrunkReady (an IP trunk's).
+	State string `json:"state"`
+	// Detail says more: the provider's last answer, why it failed.
+	Detail string `json:"detail,omitempty"`
+	// Expires is when a registration lapses unless refreshed.
+	Expires time.Time `json:"expires,omitempty"`
+	// Addresses are where its calls are taken from.
+	Addresses []string `json:"addresses,omitempty"`
+}
+
+// Trunk states.
+const (
+	TrunkRegistered  = "registered"
+	TrunkRegistering = "registering"
+	TrunkFailed      = "failed"
+	TrunkReady       = "ready"
+)
 
 // Registration is a device registered at a contact.
 type Registration struct {

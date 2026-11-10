@@ -8,6 +8,7 @@ package registrar
 
 import (
 	"errors"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -82,24 +83,64 @@ func (thisRef Credential) Allows(address netip.Addr) bool {
 	return slices.ContainsFunc(thisRef.AllowFrom, func(p netip.Prefix) bool { return p.Contains(address) })
 }
 
-// Directory holds the devices' credentials by tenant and username, built
-// from the configuration and replaced as it changes, and the tenants by
-// slug (their SIP domains name them so).
+// Directory holds the devices' credentials by tenant and username and the
+// tenants' trunks, built from the configuration and replaced as it
+// changes, and the tenants by slug (their SIP domains name them so).
 type Directory struct {
-	mutex  sync.RWMutex
-	byKey  map[string]Credential // tenant ID + "\x00" + lowercased username
-	bySlug map[string]string     // slug: tenant ID
+	mutex   sync.RWMutex
+	byKey   map[string]Credential    // tenant ID + "\x00" + lowercased username
+	bySlug  map[string]string        // slug: tenant ID
+	trunks  map[string]pbxapi.Object // ID: an enabled trunk
+	changed chan struct{}
 }
 
 // NewDirectory is an empty directory.
 func NewDirectory() *Directory {
-	return &Directory{byKey: map[string]Credential{}, bySlug: map[string]string{}}
+	return &Directory{byKey: map[string]Credential{}, bySlug: map[string]string{}, trunks: map[string]pbxapi.Object{}, changed: make(chan struct{}, 1)}
 }
 
-// Load replaces a tenant's credentials with its devices'.
+// Changed tells each Load (the trunks to register may have changed).
+func (thisRef *Directory) Changed() <-chan struct{} { return thisRef.changed }
+
+// Trunks are every tenant's enabled trunks.
+func (thisRef *Directory) Trunks() []pbxapi.Object {
+	thisRef.mutex.RLock()
+	defer thisRef.mutex.RUnlock()
+	out := make([]pbxapi.Object, 0, len(thisRef.trunks))
+	for _, t := range thisRef.trunks {
+		out = append(out, t)
+	}
+	slices.SortFunc(out, func(a, b pbxapi.Object) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// Slug is a tenant's slug, "" for one not loaded.
+func (thisRef *Directory) Slug(tenantID string) string {
+	thisRef.mutex.RLock()
+	defer thisRef.mutex.RUnlock()
+	for slug, id := range thisRef.bySlug {
+		if id == tenantID {
+			return slug
+		}
+	}
+	return ""
+}
+
+// Load replaces a tenant's credentials with its devices', and its trunks
+// with those among objects.
 func (thisRef *Directory) Load(tenantID, slug string, objects []pbxapi.Object) {
+	defer func() {
+		select {
+		case thisRef.changed <- struct{}{}:
+		default:
+		}
+	}()
 	fresh := map[string]Credential{}
+	trunks := map[string]pbxapi.Object{}
 	for _, o := range objects {
+		if o.Kind == pbxapi.KindTrunk && !o.Disabled && o.TenantID == tenantID && o.Trunk != nil {
+			trunks[o.ID] = o
+		}
 		if o.Kind != pbxapi.KindDevice || o.Disabled || o.TenantID != tenantID {
 			continue
 		}
@@ -127,6 +168,12 @@ func (thisRef *Directory) Load(tenantID, slug string, objects []pbxapi.Object) {
 			delete(thisRef.bySlug, s)
 		}
 	}
+	for id, t := range thisRef.trunks {
+		if t.TenantID == tenantID {
+			delete(thisRef.trunks, id)
+		}
+	}
+	maps.Copy(thisRef.trunks, trunks)
 	if slug != "" {
 		thisRef.bySlug[strings.ToLower(slug)] = tenantID
 	}

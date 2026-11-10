@@ -1,17 +1,20 @@
 package sipserver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/codemodify/comms-pbx/internal/engine"
 	"github.com/codemodify/comms-pbx/internal/media"
+	"github.com/codemodify/comms-pbx/internal/model"
 	"github.com/codemodify/comms-pbx/internal/registrar"
 	"github.com/codemodify/comms-pbx/pbxapi"
 	sip "goframework.io/networking-sip"
@@ -31,26 +34,90 @@ const MaxMessage = 3 * time.Minute
 
 // call takes an INVITE from a registered device through the call engine
 // (design D14): the caller's leg answered with pbxd's SDP, the
-// extensions it reaches rung on every phone registered, the two legs'
-// media relayed until either hangs up.
+// extensions it reaches rung on every phone registered, numbers outside
+// through the outbound routes' trunks, the two legs' media relayed until
+// either hangs up.
 func (thisRef *Server) call(transaction *sip.ServerTransaction, credential registrar.Credential) {
+	request := transaction.Request()
+	caller, ctx, done := thisRef.answerLeg(transaction, credential.TenantID)
+	if caller == nil {
+		return
+	}
+	defer done()
+	to := request.URI.User
+	call := engine.Call{TenantID: credential.TenantID, To: to, Extension: &pbxapi.Object{ID: credential.ExtensionID}}
+	e, err := thisRef.settings.Calls.Engine(ctx, &call, "internal")
+	if err != nil {
+		caller.Hangup("failure")
+		return
+	}
+	extension := call.Extension
+	caller.domain, caller.name, caller.number, caller.extensionID = request.URI.Host, extension.Name, extension.Number, extension.ID
+	caller.outside = extension.Extension.OutboundCallerID
+	if slices.Contains(model.EmergencyNumbers, to) && extension.Extension.EmergencyCallerID != "" {
+		caller.outside = extension.Extension.EmergencyCallerID
+	}
+	if thisRef.settings.Log != nil {
+		thisRef.settings.Log.Infof("call from %s (%s) to %s", extension.Number, credential.Username, to)
+	}
+	thisRef.run(ctx, e, caller, call, false)
+}
+
+// inbound takes an INVITE from a trunk to one of its tenant's DIDs
+// through the inbound routes: the DID from the Request-URI, or from To
+// when the provider puts its account there, in E.164.
+func (thisRef *Server) inbound(transaction *sip.ServerTransaction, t *trunk) {
+	request := transaction.Request()
+	settings := t.object.Trunk
+	to := request.URI.User
+	if to == "" || strings.EqualFold(to, settings.Username) || strings.Trim(to, "+0123456789") != "" {
+		if header, err := request.Header.To(); err == nil {
+			to = header.URI.User
+		}
+	}
+	did := e164(settings, to)
+	from, _ := request.Header.From()
+	number := e164(settings, from.URI.User)
+	caller, ctx, done := thisRef.answerLeg(transaction, t.object.TenantID)
+	if caller == nil {
+		return
+	}
+	defer done()
+	call := engine.Call{TenantID: t.object.TenantID, From: number, To: did}
+	e, err := thisRef.settings.Calls.Engine(ctx, &call, "inbound")
+	if err != nil {
+		caller.Hangup("failure")
+		return
+	}
+	caller.domain = thisRef.domain(t.object.TenantID, transaction.Flow())
+	caller.name, caller.number, caller.outside = cmp.Or(from.Display, number), number, number
+	if thisRef.settings.Log != nil {
+		thisRef.settings.Log.Infof("call from %s through trunk %q to %s", cmp.Or(number, "an unknown caller"), t.object.Name, did)
+	}
+	thisRef.run(ctx, e, caller, call, true)
+}
+
+// answerLeg makes the leg of an INVITE received, its media answered (not
+// yet accepted: the engine answers), and a context that ends with its
+// dialog; nil when it was refused. done closes its media.
+func (thisRef *Server) answerLeg(transaction *sip.ServerTransaction, tenantID string) (*leg, context.Context, func()) {
 	request := transaction.Request()
 	settings := thisRef.settings
 	if settings.Calls == nil || settings.Media == nil {
 		_ = transaction.Reply(480, "Calls are not taken yet")
-		return
+		return nil, nil, nil
 	}
 	if len(request.Body) == 0 {
 		// a late offer (an INVITE without SDP) is answered by the ACK:
 		// not taken yet
 		_ = transaction.Reply(488, "An offer is needed")
-		return
+		return nil, nil, nil
 	}
-	caller := thisRef.newLeg(credential.TenantID)
+	caller := thisRef.newLeg(tenantID)
 	d, err := dialog.Answer(transaction, thisRef.dialogSettings(caller))
 	if err != nil {
 		_ = transaction.Reply(500, "")
-		return
+		return nil, nil, nil
 	}
 	caller.setDialog(d)
 	m, answer, err := settings.Media.Answer(request.Body, thisRef.mediaAddress(transaction.Flow()))
@@ -60,13 +127,10 @@ func (thisRef *Server) call(transaction *sip.ServerTransaction, credential regis
 			status = 488
 		}
 		_ = d.Reject(status, "")
-		return
+		return nil, nil, nil
 	}
 	caller.media, caller.answer = m, answer
-	defer m.Close()
-
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	go func() {
 		// the caller's CANCEL or BYE ends the dialog, and the call
 		select {
@@ -75,24 +139,32 @@ func (thisRef *Server) call(transaction *sip.ServerTransaction, credential regis
 		case <-ctx.Done():
 		}
 	}()
+	return caller, ctx, func() {
+		cancel()
+		m.Close()
+	}
+}
 
-	to := request.URI.User
-	call := engine.Call{TenantID: credential.TenantID, To: to, Extension: &pbxapi.Object{ID: credential.ExtensionID}}
-	e, err := settings.Calls.Engine(ctx, &call, "internal")
-	if err != nil {
-		caller.Hangup("failure")
-		return
-	}
-	extension := call.Extension
-	caller.domain, caller.name, caller.number, caller.extensionID = request.URI.Host, extension.Name, extension.Number, extension.ID
-	e.Dialer = &dialer{server: thisRef, caller: caller, domain: request.URI.Host}
+// run takes a call through the engine from its caller's leg.
+func (thisRef *Server) run(ctx context.Context, e *engine.Engine, caller *leg, call engine.Call, inbound bool) {
+	e.Dialer = &dialer{server: thisRef, caller: caller, domain: caller.domain}
 	e.Bridger = bridger{server: thisRef}
-	e.Voicemail = voicemail{server: thisRef, tenantID: credential.TenantID}
-	if thisRef.settings.Log != nil {
-		thisRef.settings.Log.Infof("call from %s (%s) to %s", extension.Number, credential.Username, to)
+	e.Voicemail = voicemail{server: thisRef, tenantID: call.TenantID}
+	if inbound {
+		e.Inbound(ctx, caller, call)
+	} else {
+		e.Internal(ctx, caller, call)
 	}
-	e.Internal(ctx, caller, call)
 	caller.Hangup("normal")
+}
+
+// domain is a tenant's SIP domain, for the INVITEs pbxd sends its phones:
+// "<slug>.<Domains.Base>", else the address pbxd is reached at.
+func (thisRef *Server) domain(tenantID string, flow sip.Flow) string {
+	if slug := thisRef.settings.Directory.Slug(tenantID); slug != "" && thisRef.settings.Domains.Base != "" {
+		return slug + "." + thisRef.settings.Domains.Base
+	}
+	return thisRef.mediaAddress(flow).String()
 }
 
 // mediaAddress is the address SDP gives for a leg over flow: the one the
@@ -122,8 +194,9 @@ type leg struct {
 	answer   []byte // the caller's: pbxd's SDP answer, sent with the 200
 
 	// who is on the leg, for the INVITEs made for it (a transfer's) and
-	// for transfers it makes
-	domain, name, number, extensionID string
+	// for transfers it makes; outside is the number it shows through a
+	// trunk (an extension's outbound caller ID, an outside caller's own)
+	domain, name, number, extensionID, outside string
 
 	refers  chan referral  // REFERs taken, for its bridge
 	handoff chan chan *leg // an attended transfer asking its bridge for the other side
@@ -278,15 +351,19 @@ func (thisRef *dialer) Ring(ctx context.Context, call engine.Call, targets []eng
 		extension *pbxapi.Object
 	}
 	var phones []ringing
+	var outside []engine.Target
 	for _, target := range targets {
-		if target.Extension == nil {
-			continue // trunks come with milestone 5
+		if target.Trunk != nil {
+			if server.trunk(target.Trunk.ID) != nil {
+				outside = append(outside, target)
+			}
+			continue
 		}
 		for _, b := range server.settings.Location.Extension(target.Extension.ID) {
 			phones = append(phones, ringing{b, target.Extension})
 		}
 	}
-	if len(phones) == 0 {
+	if len(phones) == 0 && len(outside) == 0 {
 		return nil, engine.ErrUnavailable
 	}
 	callee := server.newLeg(thisRef.caller.tenantID)
@@ -296,8 +373,30 @@ func (thisRef *dialer) Ring(ctx context.Context, call engine.Call, targets []eng
 		return nil, engine.ErrUnavailable
 	}
 	callee.media = m
-	fork := dialog.NewFork(server.stack, server.dialogSettings(callee))
+	forkSettings := server.dialogSettings(callee)
+	if len(outside) > 0 {
+		forkSettings.Credentials = credentials(outside[0].Trunk.Trunk)
+	}
+	fork := dialog.NewFork(server.stack, forkSettings)
 	added := 0
+	for _, target := range outside {
+		t := target.Trunk.Trunk
+		uri, err := sip.ParseURI(strings.Replace(registrarURI(t), "sip:", "sip:"+target.Number+"@", 1))
+		if err != nil {
+			continue
+		}
+		domain := cmp.Or(t.FromDomain, t.Host)
+		invite := sip.NewRequest(sip.INVITE, uri)
+		from := fmt.Sprintf("<sip:%s@%s>", fromNumber(t, thisRef.caller.outside), domain)
+		invite.Header.Add("From", fmt.Sprintf("%q ", thisRef.caller.name)+from)
+		invite.Header.Add("P-Asserted-Identity", from)
+		invite.Header.Add("To", fmt.Sprintf("<sip:%s@%s>", target.Number, domain))
+		invite.Header.Add("Content-Type", "application/sdp")
+		invite.Body = offer
+		if _, err := fork.Add(ctx, invite, timeout); err == nil {
+			added++
+		}
+	}
 	for _, phone := range phones {
 		flow, ok := server.stack.Flow(phone.binding.Flow)
 		if !ok {
@@ -346,12 +445,16 @@ func (thisRef *dialer) Ring(ctx context.Context, call engine.Call, targets []eng
 	callee.setDialog(d)
 	callee.answered = true
 	for _, phone := range phones {
-		if phone.binding.Contact == d.Target().String() || len(phones) == 1 {
+		if phone.binding.Contact == d.Target().String() {
 			callee.name, callee.number, callee.extensionID = phone.extension.Name, phone.extension.Number, phone.extension.ID
 		}
 	}
-	if callee.extensionID == "" { // a phone whose Contact changed: the first extension rung
+	if callee.extensionID == "" && len(phones) > 0 && len(outside) == 0 { // a phone whose Contact changed
 		callee.name, callee.number, callee.extensionID = phones[0].extension.Name, phones[0].extension.Number, phones[0].extension.ID
+	}
+	if callee.extensionID == "" && len(outside) > 0 { // someone outside: a number, not an extension
+		remote := d.Remote().URI.User
+		callee.name, callee.number, callee.outside = remote, remote, remote
 	}
 	if err := m.Answered(response.Body); err != nil {
 		callee.Hangup("normal")

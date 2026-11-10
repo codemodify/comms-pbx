@@ -34,3 +34,9 @@ func (thisRef liveStub) Bans(ctx context.Context) ([]Ban, error) {
 func (thisRef liveStub) Unban(ctx context.Context, in string) error {
 	return thisRef.caller.Invoke(ctx, liveAPI+".Unban", in, nil)
 }
+
+func (thisRef liveStub) Trunks(ctx context.Context, in string) ([]TrunkStatus, error) {
+	var out []TrunkStatus
+	err := thisRef.caller.Invoke(ctx, liveAPI+".Trunks", in, &out)
+	return out, err
+}

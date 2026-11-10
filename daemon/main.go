@@ -259,6 +259,7 @@ func main() {
 				db.Close()
 				return fmt.Errorf("sip: %w", err)
 			}
+			pbx.SetTrunks(sipServer)
 			a.Log.Infof("SIP at %v", sipServer.Listeners())
 			if config.SIP.Domain == "" && config.SIP.DefaultTenant == "" {
 				a.Log.Warningf("sip: neither domain nor defaultTenant is set in pbxd.json, so no phone can register")

@@ -31,6 +31,7 @@ type script struct {
 	end        string
 	answeredBy string
 	hangups    int
+	answered   bool // the caller's leg answered
 }
 
 type leg struct {
@@ -39,7 +40,12 @@ type leg struct {
 	next int
 }
 
-func (thisRef *leg) Answer(context.Context) error { return nil }
+func (thisRef *leg) Answer(context.Context) error {
+	if thisRef.name == "caller" {
+		thisRef.s.answered = true
+	}
+	return nil
+}
 func (thisRef *leg) Play(ctx context.Context, prompt pbxapi.Object, _ bool) (string, error) {
 	thisRef.s.played = append(thisRef.s.played, prompt.Name)
 	return "", ctx.Err()
@@ -267,5 +273,17 @@ func TestCallerHangsUpMidFlow(t *testing.T) {
 	e.Inbound(ctx, &leg{s: s, name: "caller"}, Call{To: "+12125550100"})
 	if !strings.HasPrefix(s.end, "hangup") || len(s.boxes) != 0 {
 		t.Fatalf("after the caller left: %s, boxes %v", s.end, s.boxes)
+	}
+}
+
+func TestDialOutAnswersTheCaller(t *testing.T) {
+	s := &script{ring: func([]string) (string, error) { return "the far end", nil }}
+	objects := modeltest.Office()
+	g := model.NewGraph(objects)
+	alice := g.ByID["alice"]
+	e := &Engine{Graph: g, Dialer: s, Bridger: s, Lookup: s, Programs: s, Voicemail: s, Clock: fixedClock(open), Observer: s}
+	e.Internal(context.Background(), &leg{s: s, name: "caller"}, Call{From: alice.Number, To: "911", Extension: &alice})
+	if !strings.HasPrefix(s.end, "external") || !s.answered || len(s.bridged) != 1 {
+		t.Fatalf("911 out: %s, the caller answered %v, bridged %v", s.end, s.answered, s.bridged)
 	}
 }

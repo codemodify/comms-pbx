@@ -607,6 +607,7 @@ func (thisRef *run) dialOut(number string, from *pbxapi.Object) {
 			return
 		}
 		thisRef.e.Observer.Answered(nil)
+		thisRef.leg.Answer(thisRef.ctx)
 		thisRef.end("external", "out through trunk %q as %s", trunk.Name, out)
 		thisRef.e.Bridger.Bridge(thisRef.ctx, thisRef.leg, answered)
 		return

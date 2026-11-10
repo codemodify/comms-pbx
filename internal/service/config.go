@@ -209,7 +209,7 @@ func (thisRef configAPI) PutMany(ctx context.Context, in []pbxapi.Object) ([]pbx
 	}
 	reload := map[string]bool{}
 	for _, o := range kept {
-		if o.Kind == pbxapi.KindDevice {
+		if o.Kind == pbxapi.KindDevice || o.Kind == pbxapi.KindTrunk {
 			reload[o.TenantID] = true
 		}
 	}
@@ -280,10 +280,12 @@ func (thisRef configAPI) Delete(ctx context.Context, id string) error {
 	if err := thisRef.store.DeleteObject(ctx, id); err != nil {
 		return err
 	}
-	if o.Kind == pbxapi.KindDevice {
+	if o.Kind == pbxapi.KindDevice || o.Kind == pbxapi.KindTrunk {
 		if err := thisRef.reloadDirectory(ctx, o.TenantID); err != nil {
 			return err
 		}
+	}
+	if o.Kind == pbxapi.KindDevice {
 		if thisRef.telephony.Location != nil {
 			thisRef.telephony.Location.Unregister(o.ID)
 		}

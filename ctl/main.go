@@ -173,6 +173,7 @@ func command() (*cliflags.Command, error) {
 			&cliflags.Command{Name: "check", Description: "what is wrong or odd in a tenant's call flow", Flags: &checkFlags{}, Handler: run(check)},
 			&cliflags.Command{Name: "trace", Description: "what a call would do, step by step", Flags: &traceFlags{}, Handler: run(trace)},
 			&cliflags.Command{Name: "registrations", Description: "where a tenant's devices are registered", Flags: &checkFlags{}, Handler: run(registrations)},
+			&cliflags.Command{Name: "trunks", Description: "how a tenant's trunks stand: registered, failed, ready", Flags: &checkFlags{}, Handler: run(trunks)},
 			&cliflags.Command{Name: "calls", Description: "the call records, or one call's steps", Flags: &callsFlags{}, Handler: run(calls)},
 			&cliflags.Command{Name: "bans", Description: "the sources banned for failing to authenticate", Handler: run(bans)},
 			&cliflags.Command{Name: "unban", Description: "lift a ban", Flags: &addressFlags{}, Handler: run(unban)},
@@ -771,6 +772,25 @@ func registrations(thisRef *ctl, invocation *cliflags.Invocation) error {
 		}
 		for _, r := range list {
 			fmt.Fprintf(w, "%s\t%s\t%s/%s\t%s\t%s\tuntil %s\n", r.DeviceID, r.Contact, r.Source, r.Transport, r.UserAgent, cmp.Or(link.Reach(r), "-"), r.Expires.Local().Format(time.TimeOnly))
+		}
+	})
+}
+
+func trunks(thisRef *ctl, invocation *cliflags.Invocation) error {
+	tenant, err := thisRef.tenant(invocation.Flags.(*checkFlags).Tenant)
+	if err != nil {
+		return err
+	}
+	list, err := thisRef.live.Trunks(thisRef.ctx, tenant.ID)
+	if err != nil {
+		return err
+	}
+	return thisRef.show(list, func(w *tabwriter.Writer) {
+		if len(list) == 0 {
+			fmt.Fprintln(w, "no trunk is enabled")
+		}
+		for _, s := range list {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.TrunkID, s.State, s.Detail, strings.Join(s.Addresses, ", "))
 		}
 	})
 }

@@ -370,6 +370,14 @@ export interface Trunk {
 	countryCode?: string;
 }
 
+export interface TrunkStatus {
+	trunkId: string;
+	state: string;
+	detail?: string;
+	expires?: string;
+	addresses?: string[] | null;
+}
+
 export interface User {
 	id: string;
 	tenantId?: string;
@@ -406,7 +414,7 @@ export interface WeeklyHours {
 }
 
 export const AuthAPI = "github.com/codemodify/comms-pbx/pbxapi.Auth";
-export const AuthVersion = "0.3.0";
+export const AuthVersion = "0.4.0";
 
 export interface Auth {
 	ChangePassword(input: ChangePasswordInput, options?: CallOptions): Promise<void>;
@@ -427,7 +435,7 @@ export function newAuth(caller: Caller): Auth {
 }
 
 export const SystemAPI = "github.com/codemodify/comms-pbx/pbxapi.System";
-export const SystemVersion = "0.3.0";
+export const SystemVersion = "0.4.0";
 
 export interface System {
 	Info(options?: CallOptions): Promise<SystemInfo>;
@@ -442,7 +450,7 @@ export function newSystem(caller: Caller): System {
 }
 
 export const TenantsAPI = "github.com/codemodify/comms-pbx/pbxapi.Tenants";
-export const TenantsVersion = "0.3.0";
+export const TenantsVersion = "0.4.0";
 
 export interface Tenants {
 	Assign(input: AssignInput, options?: CallOptions): Promise<Assignment[] | null>;
@@ -469,7 +477,7 @@ export function newTenants(caller: Caller): Tenants {
 }
 
 export const UsersAPI = "github.com/codemodify/comms-pbx/pbxapi.Users";
-export const UsersVersion = "0.3.0";
+export const UsersVersion = "0.4.0";
 
 export interface Users {
 	Create(input: UserInput, options?: CallOptions): Promise<User>;
@@ -492,7 +500,7 @@ export function newUsers(caller: Caller): Users {
 }
 
 export const AuditAPI = "github.com/codemodify/comms-pbx/pbxapi.Audit";
-export const AuditVersion = "0.3.0";
+export const AuditVersion = "0.4.0";
 
 export interface Audit {
 	List(input: AuditQuery, options?: CallOptions): Promise<AuditEntry[] | null>;
@@ -507,7 +515,7 @@ export function newAudit(caller: Caller): Audit {
 }
 
 export const ConfigAPI = "github.com/codemodify/comms-pbx/pbxapi.Config";
-export const ConfigVersion = "0.3.0";
+export const ConfigVersion = "0.4.0";
 
 export interface Config {
 	Check(input: string, options?: CallOptions): Promise<Problem[] | null>;
@@ -536,11 +544,12 @@ export function newConfig(caller: Caller): Config {
 }
 
 export const LiveAPI = "github.com/codemodify/comms-pbx/pbxapi.Live";
-export const LiveVersion = "0.3.0";
+export const LiveVersion = "0.4.0";
 
 export interface Live {
 	Bans(options?: CallOptions): Promise<Ban[] | null>;
 	Registrations(input: string, options?: CallOptions): Promise<Registration[] | null>;
+	Trunks(input: string, options?: CallOptions): Promise<TrunkStatus[] | null>;
 	Unban(input: string, options?: CallOptions): Promise<void>;
 }
 
@@ -550,12 +559,13 @@ export function newLive(caller: Caller): Live {
 	return {
 		Bans: (options?: CallOptions) => caller.call(LiveAPI + ".Bans", {}, "value", options) as Promise<Ban[] | null>,
 		Registrations: (input: string, options?: CallOptions) => caller.call(LiveAPI + ".Registrations", { value: input }, "value", options) as Promise<Registration[] | null>,
+		Trunks: (input: string, options?: CallOptions) => caller.call(LiveAPI + ".Trunks", { value: input }, "value", options) as Promise<TrunkStatus[] | null>,
 		Unban: (input: string, options?: CallOptions) => caller.call(LiveAPI + ".Unban", { value: input }, "none", options) as Promise<void>,
 	};
 }
 
 export const CallsAPI = "github.com/codemodify/comms-pbx/pbxapi.Calls";
-export const CallsVersion = "0.3.0";
+export const CallsVersion = "0.4.0";
 
 export interface Calls {
 	Get(input: string, options?: CallOptions): Promise<CallRecord>;
@@ -726,6 +736,7 @@ export function implementConfig(implementation: ConfigImplementation): Implement
 export interface LiveImplementation {
 	Bans(context: HandlerContext): Promise<Ban[] | null> | Ban[] | null;
 	Registrations(input: string, context: HandlerContext): Promise<Registration[] | null> | Registration[] | null;
+	Trunks(input: string, context: HandlerContext): Promise<TrunkStatus[] | null> | TrunkStatus[] | null;
 	Unban(input: string, context: HandlerContext): Promise<void> | void;
 }
 
@@ -737,6 +748,7 @@ export function implementLive(implementation: LiveImplementation): Implementatio
 		functions: {
 			Bans: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Bans(context) },
 			Registrations: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Registrations(input as string, context) },
+			Trunks: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Trunks(input as string, context) },
 			Unban: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Unban(input as string, context) },
 		},
 	};

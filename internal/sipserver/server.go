@@ -98,6 +98,10 @@ type Server struct {
 	done     chan struct{}
 	qualify  sync.Mutex // one qualifying round at a time
 	legs     sync.Map   // *leg: the calls' legs, which a Replaces may name
+
+	trunkMutex sync.Mutex
+	trunks     map[string]*trunk // by ID
+	background sync.WaitGroup
 }
 
 // Start opens the listeners and serves.
@@ -128,7 +132,10 @@ func Start(settings Settings) (*Server, error) {
 	stack.OnRequest(thisRef.request)
 	ctx, cancel := context.WithCancel(context.Background())
 	thisRef.cancel = cancel
-	go thisRef.run(ctx)
+	go thisRef.loop(ctx)
+	if settings.Directory != nil {
+		thisRef.background.Go(func() { thisRef.syncTrunks(ctx) })
+	}
 	return thisRef, nil
 }
 
@@ -140,6 +147,7 @@ func (thisRef *Server) Listeners() map[string]netip.AddrPort { return thisRef.st
 func (thisRef *Server) Close() error {
 	thisRef.cancel()
 	<-thisRef.done
+	thisRef.background.Wait() // the trunks unregistered
 	err := thisRef.stack.Close()
 	if thisRef.settings.Media != nil {
 		thisRef.settings.Media.Close()
@@ -241,6 +249,16 @@ func (thisRef *Server) request(transaction *sip.ServerTransaction) {
 	if dialog.Stray(transaction) {
 		return
 	}
+	if t := thisRef.trunkFrom(transaction.Flow()); t != nil && !thisRef.isDevice(request) {
+		// a provider's request: not challenged (trunks are known by
+		// address), INVITEs to the tenant's DIDs
+		if request.Method == sip.INVITE {
+			thisRef.inbound(transaction, t)
+		} else {
+			_ = transaction.Reply(501, "")
+		}
+		return
+	}
 	if _, ok := thisRef.tenant(request.URI.Host); !ok {
 		_ = transaction.Reply(404, "No such domain")
 		return
@@ -259,6 +277,21 @@ func (thisRef *Server) request(transaction *sip.ServerTransaction) {
 	default:
 		_ = transaction.Reply(501, "")
 	}
+}
+
+// isDevice says whether a request names one of a tenant's devices in From
+// at the tenant's domain: a phone's, even from a trunk's address.
+func (thisRef *Server) isDevice(request *sip.Request) bool {
+	tenantID, ok := thisRef.tenant(request.URI.Host)
+	if !ok {
+		return false
+	}
+	from, err := request.Header.From()
+	if err != nil {
+		return false
+	}
+	_, err = thisRef.settings.Directory.Lookup(tenantID, from.URI.User)
+	return err == nil
 }
 
 // authenticate checks a request's digest answer and its source, counting
@@ -394,9 +427,9 @@ func held(bindings []registrar.Binding) []dialog.Binding {
 	return out
 }
 
-// run forgets lapsed registrations and qualifies the contacts, each
+// loop forgets lapsed registrations and qualifies the contacts, each
 // Qualify.
-func (thisRef *Server) run(ctx context.Context) {
+func (thisRef *Server) loop(ctx context.Context) {
 	defer close(thisRef.done)
 	period := thisRef.settings.Qualify
 	if period < 0 {
