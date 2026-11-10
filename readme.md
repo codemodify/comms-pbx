@@ -8,6 +8,7 @@ on the local [goframework.io](https://goframework.io).
 - What was decided, and the build plan: [docs/design.md](docs/design.md)
 - What goframework.io lacks for it: [goframework-gaps.md](goframework-gaps.md)
 - Pinned for later: [todo](todo)
+- Picking the work up: [handover.md](handover.md)
 
 ## Status
 

@@ -1,0 +1,166 @@
+# Handover: comms-pbx (as of 2026-11-09, commit 16ba2fd)
+
+For whoever picks this up next, a Claude session or a person: what this
+is, the rules the owner set, how to build and check it, where it
+stands, and what comes next. Read this first, then
+[docs/design.md](docs/design.md) (the decisions D1–D15 and the
+progress table) and [goframework-gaps.md](goframework-gaps.md).
+
+## What it is
+
+An IP PBX in Go to replace Asterisk and FreePBX: one daemon (`pbxd`)
+and three UIs (terminal `pbx-tui`, desktop `pbx-gui`, web UI served by
+pbxd), plus `pbxctl` for scripts. Multi-tenant: a provider runs it, and
+tenants (companies) have admins, operators and users. It is built on
+the local goframework.io workspace at `~/go/src/goframework.io` (last
+checked at framework commit a1555b8).
+
+## The owner's rules (follow them)
+
+1. **No AI attribution, ever.** No `Co-Authored-By: Claude…` trailer,
+   no "Generated with Claude Code" line, in commits, PRs or tags.
+   Commits are the owner's alone. This is in `~/.claude/CLAUDE.md` and
+   overrides any tool default that asks for attribution.
+2. **Use goframework.io to the maximum.** Before writing infrastructure
+   (SIP, RTP, codecs, audio, auth, mail, schedules, storage, UI widgets),
+   look in `~/go/src/goframework.io` (todo.md, go.work, the module
+   folders and their readmes). If the framework has it, use it. If it is
+   planned, wait for it and work on app-level parts meanwhile. If it is
+   missing, log a gap in `goframework-gaps.md` rather than writing a
+   local copy. (The owner said: "we need to leverage the goframework to
+   max, if need to wait for it to finish its stuff then wait".)
+3. **Work on the `dev` branch; commit, don't push.** The owner pushes.
+   Commit messages are prose: a subject line, then what changed and why.
+4. **"Check for framework changes"** means: `git log` in
+   `~/go/src/goframework.io` since the commit named in
+   goframework-gaps.md, look at the module repos (each module folder is
+   its own git repo), read the entries addressed to comms-pbx in the
+   framework's `todo.md`, update goframework-gaps.md, then build and
+   test comms-pbx against the new framework.
+
+## Build, test, run
+
+```sh
+python3 ~/go/src/goframework.io/tools/app-workspace.py .   # writes go.work (not committed)
+GOPROXY=off go vet ./...
+GOPROXY=off go test -race ./...      # all packages; service takes ~45 s, the rest seconds
+./build.sh                           # bin/pbxd, pbxctl, pbx-tui, pbx-gui
+./build.sh web                       # rebuilds the web UI into internal/wui/frontend first
+cd pbxapi && GOPROXY=off go generate ./...   # after changing pbxapi: Go and TypeScript stubs
+```
+
+- Framework modules come in only through go.work, never go.mod. Always
+  build with `GOPROXY=off`. Do not run `go mod tidy`: it rewrites go.mod
+  wrongly for this workspace setup.
+- After changing `wui/web/src/main.ts`, run `wui/web/build.sh` and
+  commit the rebuilt `internal/wui/frontend/app.js` too.
+- After changing `pbxapi`, bump `pbxapi.Version` (now 0.6.0) and
+  regenerate the stubs, which also rewrites `wui/web/src/pbxapi.ts`.
+
+Running pbxd for a live check, in folders of its own (not the owner's
+real ones):
+
+```sh
+R=/tmp/pbxtest; mkdir -p $R/config/comms-pbx $R/rt
+export XDG_CONFIG_HOME=$R/config XDG_DATA_HOME=$R/data XDG_STATE_HOME=$R/state XDG_CACHE_HOME=$R/cache XDG_RUNTIME_DIR=$R/rt
+cat > $R/config/comms-pbx/pbxd.json <<'EOF'
+{"listen": ["unix:///tmp/pbxtest/rt/comms-pbx/pbxd.sock", "ws://127.0.0.1:47444/clients"],
+ "web": {"listen": "127.0.0.1:47480"},
+ "sip": {"listen": ["udp://127.0.0.1:45060", "tcp://127.0.0.1:45060"], "domain": "pbx.test"}}
+EOF
+bin/pbxd &
+bin/pbxctl tenants add --slug acme --name "Acme Inc."
+bin/pbxctl objects put --tenant acme < examples/office.json
+bin/pbxctl users add --login root --role provider        # for the web UI's sign-in
+```
+
+Phones register to `acme.pbx.test` at 127.0.0.1:45060 with a device's
+username and secret (`pbxctl objects list --tenant acme --kind device
+--json`). No real softphone is installed on the dev machine. Live calls
+were made with throwaway Go programs using siptest's `NewPhoneOn(nil,
+…)` (a real-network SIP phone) plus `internal/media` legs for audio,
+placed in a `tmp-*/` folder inside the repo (so they can import
+`internal/`), and deleted after. Stop pbxd and wait about 6 s before
+restarting: it unregisters trunks on the way out, and a second pbxd
+refuses to start while the first holds its lock.
+
+## How the work has been checked (keep doing it)
+
+- Every change ships with tests. SIP tests run on siptest's in-memory
+  network (`internal/sipserver`); media tests over loopback UDP.
+- **Mutation checks:** after tests pass, break the code deliberately
+  (one rule at a time), confirm a test fails, and restore it. Several
+  tests were rewritten because they passed with the feature switched off.
+- **Live runs** with the real pbxd, and with the UIs: the TUI in tmux
+  (`tmux new-session -d -s pbxtui …`; tabs move with ctrl+pagedown and
+  ctrl+pageup), the web UI in headless Chromium driven over the DevTools
+  protocol by a small Node script.
+
+## Where the code is
+
+| Path | What |
+| --- | --- |
+| `pbxapi/` | the API as Go interfaces (Auth, System, Tenants, Users, Audit, Config, Live, Calls, Control), generated stubs |
+| `daemon/` | pbxd: config (pbxd.json), wiring of store, service, SIP server, media, mail, web UI |
+| `ctl/`, `tui/`, `gui/`, `wui/web/` | pbxctl and the three UIs (all API clients; `internal/link` is their shared helpers) |
+| `internal/service` | pbxapi's implementation: roles, audit, config, live state, calls and voicemail, call control (`control.go`), the per-call engine (`engine.go`) |
+| `internal/store` | SQLite through goframework's data-sql, migrations |
+| `internal/model` | object rules, Check, dial patterns, schedules |
+| `internal/engine` | the call engine (D14): a call's walk through the graph; Trace is the engine on simulated legs |
+| `internal/sipserver` | SIP on networking-sip: registration and digest (`server.go`), calls (`calls.go`), bridge, hold and transfers (`transfer.go`), trunks (`trunks.go`), voicemail and message-waiting (`voicemail.go`) |
+| `internal/media` | RTP legs on networking-rtp and networking-sdp: relay, prompts, digits, recording, music on hold |
+| `internal/registrar`, `guard`, `mailbox`, `cdr`, `lookup`, `auth`, `wui` | the directory and location service, bans and rate limits, voicemail files, call records, HTTP lookups, passwords, the web UI's server |
+| `examples/` | `office.json` (a test office), `program/` (a call-control program) |
+
+## Where it stands (design D12's milestones)
+
+1. Foundations: done.
+2. SIP core: done (registration over UDP, TCP, TLS and WebSocket;
+   digest; qualify; bans and rate limits). TLS and WSS listeners were
+   never tried against a phone.
+3. Media core: mostly done. Missing: jitter buffer, in-band DTMF, SRTP.
+4. First calls: done (calls, hold with music, blind and attended
+   transfer, voicemail, busy 486). Missing: a call-waiting limit.
+5. Outside world and call flow: done but for small items (trunks,
+   inbound and outbound routes, voicemail e-mail, message-waiting, *97,
+   program nodes through `pbxapi.Control`, Voicemail and Trunks pages).
+   Missing: trunks' MaxCalls and DTMF modes; live call control from the
+   UIs.
+6–8. TUI, WUI and GUI: the admin and user views are done; the
+   softphones are not (next).
+9. Breadth (queues, conferences, BLF, G.722 and Opus, …): call records
+   only.
+
+Not checked live: voicemail e-mail against a real SMTP server; pressing
+7 to delete during *97 (siptest phones send no digits); calls in from a
+real provider.
+
+## Next steps (proposed to the owner, not yet started)
+
+1. Softphones: the TUI's (milestone 6, audio through
+   goframework's system-audio-* and audio-playback), the web UI's browser
+   phone (milestone 7, networking-webrtc: ICE-lite, DTLS-SRTP, G.711),
+   then the GUI's (milestone 8). This also lets the TUI and GUI play
+   voicemail.
+2. The rest of milestone 5: trunks' MaxCalls and DTMF modes; live call
+   control from the UIs on `pbxapi.Control`.
+3. Milestone 3's gaps: SRTP, a jitter buffer, in-band DTMF (audio-dsp
+   has the parts).
+
+Ask the owner before starting any of these; they say "go" to proceed.
+
+## Known behaviours and gotchas
+
+- A trunk is recognised by the source address of its requests. A phone
+  at the same address as a trunk is told apart only by its username in
+  From (`Server.isDevice`).
+- IVRs with direct dial wait the menu's full timeout after one digit,
+  since a longer extension number might follow.
+- Prompts are WAV files under the data folder's `prompts/`; a prompt
+  without a file plays a second of silence (there is no text-to-speech).
+  Music on hold is `prompts/hold.wav`, else a beep every ten seconds.
+- An empty voicemail message is judged by the clock, not by the samples
+  received, because phones that send nothing in silence leave short
+  files.
+- The `todo` file lists items pinned for later decision (provisioning,
+  regulation, recorded prompts, AI, fax and video, HA).
