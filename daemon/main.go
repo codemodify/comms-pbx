@@ -1,9 +1,11 @@
 // Command pbxd is comms-pbx's daemon: the whole PBX in one process (design
 // D9). This first version holds the store (tenants, users, sessions, the
 // audit log) and serves pbxapi to its clients (the TUI, GUI, WUI, pbxctl)
-// over goframework's application protocol, and registers phones over SIP
-// (internal/sipserver, on goframework's networking-sip: design D13); media
-// and calls come next (design D12).
+// over goframework's application protocol, registers phones over SIP and
+// takes their calls through the call engine (internal/sipserver and
+// internal/media, on goframework's networking-sip and networking-rtp:
+// design D13). Prompts are WAV files in the data folder's prompts/,
+// voicemail messages go to its voicemail/.
 //
 // Its folders are the machine's service folders when it runs as root
 // (goframework.io/vfs-source-disk's ServicePlaces for "comms-pbx", which
@@ -33,6 +35,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-pbx/internal/guard"
+	"github.com/codemodify/comms-pbx/internal/media"
 	"github.com/codemodify/comms-pbx/internal/registrar"
 	"github.com/codemodify/comms-pbx/internal/service"
 	"github.com/codemodify/comms-pbx/internal/sipserver"
@@ -77,6 +80,18 @@ type Config struct {
 	Web *Web `json:"web,omitempty"`
 	// SIP is how phones reach the PBX (milestone 2 on: design D13).
 	SIP SIP `json:"sip,omitempty"`
+	// Media is where calls' audio flows (milestone 3 on).
+	Media Media `json:"media,omitempty"`
+}
+
+// Media are the RTP settings.
+type Media struct {
+	// Address is the address phones send audio to, when the one they
+	// reached pbxd's SIP at is not it: a NAT's public address.
+	Address string `json:"address,omitempty"`
+	// FirstPort and LastPort bound RTP's ports: 10000 to 20000 by default.
+	FirstPort int `json:"firstPort,omitempty"`
+	LastPort  int `json:"lastPort,omitempty"`
 }
 
 // SIP are the telephony settings.
@@ -236,7 +251,7 @@ func main() {
 				go web.Serve(listener)
 				a.Log.Infof("serving the web UI at %s (%s), connecting to %s", config.Web.URL, config.Web.Listen, config.Web.Clients)
 			}
-			if sipServer, err = startSIP(&config, telephony, pbx, a.Log); err != nil {
+			if sipServer, err = startSIP(&config, places, telephony, pbx, a.Log); err != nil {
 				if web != nil {
 					web.Shutdown(ctx)
 				}
@@ -282,7 +297,7 @@ func main() {
 }
 
 // startSIP starts the SIP server on the configuration's listeners.
-func startSIP(config *Config, telephony service.Telephony, pbx *service.Service, log sipserver.Log) (*sipserver.Server, error) {
+func startSIP(config *Config, places disk.Places, telephony service.Telephony, pbx *service.Service, log sipserver.Log) (*sipserver.Server, error) {
 	listen := config.SIP.Listen
 	if len(listen) == 0 {
 		listen = []string{"udp://:5060", "tcp://:5060"}
@@ -291,9 +306,23 @@ func startSIP(config *Config, telephony service.Telephony, pbx *service.Service,
 		Listen: listen, Advertise: config.SIP.Advertise, Origins: config.Origins,
 		Domains:   registrar.Domains{Base: config.SIP.Domain, Default: config.SIP.DefaultTenant},
 		Directory: telephony.Directory, Location: telephony.Location, Guard: telephony.Guard,
-		Changed: func(tenantID string) { pbx.RegistrationsChanged(context.Background(), tenantID) },
-		Log:     log,
+		Changed:   func(tenantID string) { pbx.RegistrationsChanged(context.Background(), tenantID) },
+		Log:       log,
+		Calls:     pbx,
+		Voicemail: filepath.Join(places.Data, "voicemail"),
 	}
+	mediaSettings := media.Settings{First: config.Media.FirstPort, Last: config.Media.LastPort, Prompts: filepath.Join(places.Data, "prompts")}
+	if config.Media.Address != "" {
+		address, err := netip.ParseAddr(config.Media.Address)
+		if err != nil {
+			return nil, fmt.Errorf("media: address %q: %w", config.Media.Address, err)
+		}
+		mediaSettings.Address = address
+	}
+	if (mediaSettings.First == 0) != (mediaSettings.Last == 0) || mediaSettings.First > mediaSettings.Last || mediaSettings.First%2 != 0 {
+		return nil, fmt.Errorf("media: ports %d to %d: give both, the first even and below the last", mediaSettings.First, mediaSettings.Last)
+	}
+	settings.Media = media.New(mediaSettings)
 	if slices.ContainsFunc(listen, func(address string) bool {
 		return strings.HasPrefix(address, "tls://") || strings.HasPrefix(address, "wss://")
 	}) {
@@ -303,7 +332,11 @@ func startSIP(config *Config, telephony service.Telephony, pbx *service.Service,
 		}
 		settings.TLS = tlsConfig
 	}
-	return sipserver.Start(settings)
+	server, err := sipserver.Start(settings)
+	if err != nil {
+		settings.Media.Close()
+	}
+	return server, err
 }
 
 // webPage is the web UI's handler, its configuration's defaults filled in,

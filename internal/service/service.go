@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-pbx/internal/auth"
+	"github.com/codemodify/comms-pbx/internal/lookup"
 	"github.com/codemodify/comms-pbx/internal/store"
 	"github.com/codemodify/comms-pbx/pbxapi"
 	"goframework.io/app-spec/kit/clienthost"
@@ -37,11 +38,12 @@ type Service struct {
 	now      func() time.Time
 
 	telephony Telephony
+	lookups   *lookup.HTTP
 }
 
 // New returns the service over store; version is pbxd's.
 func New(store *store.Store, version string) *Service {
-	return &Service{store: store, version: version, started: time.Now().UTC(), throttle: newThrottle(), now: time.Now}
+	return &Service{store: store, version: version, started: time.Now().UTC(), throttle: newThrottle(), now: time.Now, lookups: lookup.New(false)}
 }
 
 // SetClients gives the service the connected clients, once they exist.

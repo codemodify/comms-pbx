@@ -42,10 +42,18 @@ on the local [goframework.io](https://goframework.io).
   with OPTIONS each minute whether it is there (the Phones pages'
   "Answers"). Sources failing digest 10 times in 10 minutes are banned
   (`pbxctl bans`, `pbxctl unban`), and every source is held to 20
-  messages a second. Calls are answered 480 until milestone 4.
-- Media and calls: goframework.io's networking-rtp, codecs and audio-dsp
-  are built (goframework-gaps.md); pbxd's SIP and WebRTC legs plug into
-  the engine next (milestones 3 and 4).
+  messages a second.
+- Milestones 3 and 4, the first part: phones call each other. A call
+  from a registered phone goes through the call engine: extensions ring
+  on every phone registered (ringing relayed to the caller), the audio
+  and keypad digits (RFC 4733) relayed between the two legs over
+  networking-rtp without decoding (G.711), IVRs and announcements play
+  their prompts (WAV files in the data folder's `prompts/`, resampled to
+  8 kHz) and gather digits, voicemail records the caller into the data
+  folder's `voicemail/`, hold by re-INVITE, forwarding and do not
+  disturb as configured, and each call recorded (Calls pages). Not yet:
+  transfers, music on hold, trunks (milestone 5), browser calls (WebRTC),
+  G.722 and Opus.
 
 ## Build
 
@@ -99,6 +107,18 @@ its phones register to the PBX's address:
 
 (`advertise` is the address a NAT in front shows; `allow` the networks
 never banned or limited, such as the office's or the carrier's.)
+
+Calls' audio uses UDP ports 10000 to 20000 on the address phones reached
+SIP at; behind a NAT, give its public address:
+
+```json
+{"media": {"address": "203.0.113.5", "firstPort": 10000, "lastPort": 20000}}
+```
+
+A prompt plays the WAV file its `file` names, relative to the data
+folder's `prompts/` (`~/.local/share/comms-pbx/prompts/` for a user):
+until one is given, a prompt is a second of silence (there is no
+text-to-speech).
 
 ```sh
 bin/pbxctl registrations --tenant acme   # where each device is, and whether it answers

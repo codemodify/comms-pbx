@@ -1,0 +1,399 @@
+package sipserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/codemodify/comms-pbx/internal/engine"
+	"github.com/codemodify/comms-pbx/internal/media"
+	"github.com/codemodify/comms-pbx/internal/registrar"
+	"github.com/codemodify/comms-pbx/pbxapi"
+	sip "goframework.io/networking-sip"
+	"goframework.io/networking-sip/dialog"
+)
+
+// Calls gives the SIP side a call's engine (internal/service's Engine):
+// the tenant's graph and services, the call's record its observer.
+type Calls interface {
+	// Engine completes call (the calling extension, named by its ID) as it
+	// makes the engine.
+	Engine(ctx context.Context, call *engine.Call, direction string) (*engine.Engine, error)
+}
+
+// MaxMessage is the longest voicemail message taken.
+const MaxMessage = 3 * time.Minute
+
+// call takes an INVITE from a registered device through the call engine
+// (design D14): the caller's leg answered with pbxd's SDP, the
+// extensions it reaches rung on every phone registered, the two legs'
+// media relayed until either hangs up.
+func (thisRef *Server) call(transaction *sip.ServerTransaction, credential registrar.Credential) {
+	request := transaction.Request()
+	settings := thisRef.settings
+	if settings.Calls == nil || settings.Media == nil {
+		_ = transaction.Reply(480, "Calls are not taken yet")
+		return
+	}
+	if len(request.Body) == 0 {
+		// a late offer (an INVITE without SDP) is answered by the ACK:
+		// not taken yet
+		_ = transaction.Reply(488, "An offer is needed")
+		return
+	}
+	caller := &leg{server: thisRef}
+	d, err := dialog.Answer(transaction, thisRef.dialogSettings(caller))
+	if err != nil {
+		_ = transaction.Reply(500, "")
+		return
+	}
+	caller.dialog = d
+	m, answer, err := settings.Media.Answer(request.Body, thisRef.mediaAddress(transaction.Flow()))
+	if err != nil {
+		status := 500
+		if errors.Is(err, media.ErrNoCodec) {
+			status = 488
+		}
+		_ = d.Reject(status, "")
+		return
+	}
+	caller.media, caller.answer = m, answer
+	defer m.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		// the caller's CANCEL or BYE ends the dialog, and the call
+		select {
+		case <-d.Done():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	to := request.URI.User
+	call := engine.Call{TenantID: credential.TenantID, To: to, Extension: &pbxapi.Object{ID: credential.ExtensionID}}
+	e, err := settings.Calls.Engine(ctx, &call, "internal")
+	if err != nil {
+		caller.Hangup("failure")
+		return
+	}
+	extension := call.Extension
+	caller.domain = request.URI.Host
+	caller.name = extension.Name
+	caller.number = extension.Number
+	e.Dialer = &dialer{server: thisRef, caller: caller, domain: request.URI.Host}
+	e.Bridger = bridger{}
+	e.Voicemail = voicemail{server: thisRef, tenantID: credential.TenantID}
+	if thisRef.settings.Log != nil {
+		thisRef.settings.Log.Infof("call from %s (%s) to %s", extension.Number, credential.Username, to)
+	}
+	e.Internal(ctx, caller, call)
+	caller.Hangup("normal")
+}
+
+// mediaAddress is the address SDP gives for a leg over flow: the one the
+// phone reached pbxd at, as the stack's Contact for the flow names it.
+func (thisRef *Server) mediaAddress(flow sip.Flow) netip.Addr {
+	if address, err := netip.ParseAddr(thisRef.stack.Contact(flow, "").Host); err == nil && !address.IsUnspecified() {
+		return address
+	}
+	return flow.Local.Addr()
+}
+
+// dialogSettings are a leg's dialog's: requests over the flow the phone
+// is behind, re-INVITEs answered from its media.
+func (thisRef *Server) dialogSettings(l *leg) dialog.Settings {
+	return dialog.Settings{
+		ByFlow:    true,
+		OnRequest: l.request,
+	}
+}
+
+// leg is a call leg over SIP: the engine's Channel.
+type leg struct {
+	server *Server
+	dialog *dialog.Dialog
+	media  *media.Leg
+	answer []byte // the caller's: pbxd's SDP answer, sent with the 200
+
+	domain, name, number string // the caller's, for the INVITEs it makes
+
+	mutex    sync.Mutex
+	answered bool
+	ringing  bool
+	ended    bool
+}
+
+// Answer sends the 200 with pbxd's answer.
+func (thisRef *leg) Answer(ctx context.Context) error {
+	thisRef.mutex.Lock()
+	if thisRef.answered || thisRef.ended {
+		thisRef.mutex.Unlock()
+		return nil
+	}
+	thisRef.answered = true
+	thisRef.mutex.Unlock()
+	return thisRef.dialog.Accept("application/sdp", thisRef.answer)
+}
+
+// ring tells the caller the callee rings (180), once.
+func (thisRef *leg) ring() {
+	thisRef.mutex.Lock()
+	if thisRef.ringing || thisRef.answered || thisRef.ended {
+		thisRef.mutex.Unlock()
+		return
+	}
+	thisRef.ringing = true
+	thisRef.mutex.Unlock()
+	_ = thisRef.dialog.Ring(180, "", nil)
+}
+
+func (thisRef *leg) Play(ctx context.Context, prompt pbxapi.Object, interruptible bool) (string, error) {
+	return thisRef.media.Play(ctx, prompt, interruptible)
+}
+
+func (thisRef *leg) Collect(ctx context.Context, max int, timeout time.Duration) (string, error) {
+	return thisRef.media.Collect(ctx, max, timeout)
+}
+
+// Hangup ends the leg: BYE once answered, else a final failure for the
+// cause, once.
+func (thisRef *leg) Hangup(cause string) {
+	thisRef.mutex.Lock()
+	if thisRef.ended {
+		thisRef.mutex.Unlock()
+		return
+	}
+	thisRef.ended = true
+	answered := thisRef.answered
+	thisRef.mutex.Unlock()
+	if answered {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = thisRef.dialog.End(ctx)
+		return
+	}
+	status, reason := finalFor(cause)
+	_ = thisRef.dialog.Reject(status, reason)
+}
+
+// finalFor is the final response for an engine's cause.
+func finalFor(cause string) (int, string) {
+	switch cause {
+	case "not found":
+		return 404, ""
+	case "forbidden":
+		return 403, ""
+	case "busy":
+		return 486, ""
+	case "failure":
+		return 500, ""
+	}
+	return 480, "" // "normal": the call ended without anyone answering
+}
+
+// request answers what comes within a leg's dialog: a re-INVITE or UPDATE
+// with an offer (hold, resume, a new address) from its media, REFER not
+// yet (transfers).
+func (thisRef *leg) request(d *dialog.Dialog, transaction *sip.ServerTransaction) {
+	request := transaction.Request()
+	switch request.Method {
+	case sip.INVITE, sip.UPDATE:
+		if thisRef.media == nil {
+			_ = transaction.Reply(491, "")
+			return
+		}
+		body := thisRef.media.Offered()
+		if len(request.Body) > 0 {
+			answer, err := thisRef.media.Reoffer(request.Body)
+			if err != nil {
+				_ = d.Respond(transaction, d.NewResponse(transaction, 488, ""))
+				return
+			}
+			body = answer
+		} else if request.Method == sip.UPDATE {
+			_ = d.Respond(transaction, d.NewResponse(transaction, 200, ""))
+			return
+		}
+		response := d.NewResponse(transaction, 200, "")
+		response.Header.Set("Content-Type", "application/sdp")
+		response.Body = body
+		_ = d.Respond(transaction, response)
+	case sip.OPTIONS, sip.INFO:
+		_ = d.Respond(transaction, d.NewResponse(transaction, 200, ""))
+	default:
+		_ = d.Respond(transaction, d.NewResponse(transaction, 501, ""))
+	}
+}
+
+// dialer rings an extension's registered phones, all at once.
+type dialer struct {
+	server *Server
+	caller *leg
+	domain string
+}
+
+func (thisRef *dialer) Ring(ctx context.Context, call engine.Call, targets []engine.Target, timeout time.Duration) (engine.Channel, error) {
+	server := thisRef.server
+	type ringing struct {
+		binding   registrar.Binding
+		extension *pbxapi.Object
+	}
+	var phones []ringing
+	for _, target := range targets {
+		if target.Extension == nil {
+			continue // trunks come with milestone 5
+		}
+		for _, b := range server.settings.Location.Extension(target.Extension.ID) {
+			phones = append(phones, ringing{b, target.Extension})
+		}
+	}
+	if len(phones) == 0 {
+		return nil, engine.ErrUnavailable
+	}
+	callee := &leg{server: server}
+	m, offer, err := server.settings.Media.Offer(thisRef.caller.media.Address(), thisRef.caller.media)
+	if err != nil {
+		return nil, engine.ErrUnavailable
+	}
+	callee.media = m
+	fork := dialog.NewFork(server.stack, server.dialogSettings(callee))
+	added := 0
+	for _, phone := range phones {
+		flow, ok := server.stack.Flow(phone.binding.Flow)
+		if !ok {
+			continue
+		}
+		uri, err := sip.ParseURI(phone.binding.Contact)
+		if err != nil {
+			continue
+		}
+		invite := sip.NewRequest(sip.INVITE, uri)
+		invite.Header.Add("From", fmt.Sprintf("%q <sip:%s@%s>", thisRef.caller.name, thisRef.caller.number, thisRef.domain))
+		invite.Header.Add("To", fmt.Sprintf("<sip:%s@%s>", phone.extension.Number, thisRef.domain))
+		invite.Header.Add("Content-Type", "application/sdp")
+		invite.Body = offer
+		if _, err := fork.Add(ctx, invite, timeout, sip.Over(flow)); err == nil {
+			added++
+		}
+	}
+	if added == 0 {
+		m.Close()
+		return nil, engine.ErrUnavailable
+	}
+	settled := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case progress := <-fork.Progress(): // never closed
+				if progress.Response != nil && progress.Response.StatusCode >= 180 && progress.Response.StatusCode < 200 {
+					thisRef.caller.ring()
+				}
+			case <-settled:
+				return
+			}
+		}
+	}()
+	d, _, response, err := fork.Wait(ctx)
+	close(settled)
+	if err != nil {
+		fork.Cancel()
+		m.Close()
+		if ctx.Err() == nil && response != nil && (response.StatusCode == 486 || response.StatusCode == 600) {
+			return nil, engine.ErrBusy
+		}
+		return nil, engine.ErrNoAnswer
+	}
+	callee.dialog = d
+	callee.answered = true
+	if err := m.Answered(response.Body); err != nil {
+		callee.Hangup("normal")
+		m.Close()
+		return nil, engine.ErrUnavailable
+	}
+	return callee, nil
+}
+
+// bridger relays two SIP legs' media until either hangs up, then hangs up
+// the other.
+type bridger struct{}
+
+func (bridger) Bridge(ctx context.Context, a, b engine.Channel) error {
+	x, ok1 := a.(*leg)
+	y, ok2 := b.(*leg)
+	if !ok1 || !ok2 {
+		return errors.New("sipserver: legs of another kind")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-x.dialog.Done():
+		case <-y.dialog.Done():
+		case <-ctx.Done():
+		}
+		cancel()
+	}()
+	media.Bridge(ctx, x.media, y.media)
+	x.Hangup("normal")
+	y.Hangup("normal")
+	if y.media != x.media {
+		y.media.Close()
+	}
+	return nil
+}
+
+// voicemail takes a message: a beep, then what the caller says until they
+// hang up, press # or MaxMessage passes, into a WAV file in the box's
+// folder.
+type voicemail struct {
+	server   *Server
+	tenantID string
+}
+
+func (thisRef voicemail) Leave(ctx context.Context, box pbxapi.Object, channel engine.Channel, call engine.Call) error {
+	l, ok := channel.(*leg)
+	if !ok {
+		return errors.New("sipserver: a leg of another kind")
+	}
+	folder := thisRef.server.settings.Voicemail
+	if folder == "" {
+		return errors.New("no folder for voicemail")
+	}
+	beep, err := media.Tone("1000", "0.5 on", time.Second)
+	if err != nil {
+		return err
+	}
+	if _, err := l.media.PlaySamples(ctx, beep, false); err != nil {
+		return err
+	}
+	name := time.Now().UTC().Format("20060102T150405.000Z") + "-" + safe(call.From) + ".wav"
+	length, err := l.media.Record(ctx, filepath.Join(folder, thisRef.tenantID, box.ID, name), MaxMessage)
+	if err == nil && thisRef.server.settings.Log != nil {
+		thisRef.server.settings.Log.Infof("a message of %v from %s in voicemail %q", length.Round(time.Second), call.From, box.Name)
+	}
+	if errors.Is(err, context.Canceled) {
+		return nil // the caller hung up: the message is kept
+	}
+	return err
+}
+
+// safe is a caller's number as a file name's part.
+func safe(number string) string {
+	number = strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' || r == '+' {
+			return r
+		}
+		return -1
+	}, number)
+	if number == "" {
+		return "unknown"
+	}
+	return number
+}

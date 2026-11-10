@@ -32,6 +32,9 @@ var telephony service.Telephony
 // db is the store of the pbxd start makes last.
 var db *store.Store
 
+// svc is the service of the pbxd start makes last.
+var svc *service.Service
+
 func start(t *testing.T) pbx {
 	t.Helper()
 	telephony = service.Telephony{Directory: registrar.NewDirectory(), Location: registrar.NewLocation(), Guard: guard.New(guard.Settings{})}
@@ -47,6 +50,7 @@ func start(t *testing.T) pbx {
 	}
 	t.Cleanup(func() { db.Close() })
 	pbx := service.New(db, "test")
+	svc = pbx
 	socket := "unix://" + filepath.Join(folder, "pbxd.sock")
 	clients := clienthost.NewClients(clienthost.ClientsConfig{
 		Listen:       []string{socket, "ws://127.0.0.1:0/clients"},

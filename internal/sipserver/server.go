@@ -9,7 +9,9 @@
 // and every source is held to a rate, by the guard before a message is
 // even read past its parse.
 //
-// Calls come with milestone 4: until then an INVITE is answered 480.
+// A call from a registered phone goes through the call engine (calls.go):
+// extensions rung on every phone registered, the media relayed between
+// the legs (internal/media).
 package sipserver
 
 import (
@@ -24,6 +26,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-pbx/internal/guard"
+	"github.com/codemodify/comms-pbx/internal/media"
 	"github.com/codemodify/comms-pbx/internal/registrar"
 	"github.com/codemodify/comms-pbx/pbxapi"
 	sip "goframework.io/networking-sip"
@@ -72,6 +75,12 @@ type Settings struct {
 	Network sip.Network
 	// Observe sees every SIP message in and out (a trace).
 	Observe func(sip.Event)
+	// Calls and Media take calls; without them an INVITE is answered 480.
+	// Media is the server's from Start on: Close closes it.
+	Calls Calls
+	Media *media.Media
+	// Voicemail is the folder messages are kept in.
+	Voicemail string
 }
 
 // Log is where the server tells what happens.
@@ -130,7 +139,11 @@ func (thisRef *Server) Listeners() map[string]netip.AddrPort { return thisRef.st
 func (thisRef *Server) Close() error {
 	thisRef.cancel()
 	<-thisRef.done
-	return thisRef.stack.Close()
+	err := thisRef.stack.Close()
+	if thisRef.settings.Media != nil {
+		thisRef.settings.Media.Close()
+	}
+	return err
 }
 
 func (thisRef *Server) changed(tenants ...string) {
@@ -239,7 +252,7 @@ func (thisRef *Server) request(transaction *sip.ServerTransaction) {
 	case sip.REGISTER:
 		thisRef.register(transaction, credential)
 	case sip.INVITE:
-		_ = transaction.Reply(480, "Calls are not taken yet")
+		thisRef.call(transaction, credential)
 	case sip.SUBSCRIBE:
 		_ = transaction.Reply(489, "")
 	default:

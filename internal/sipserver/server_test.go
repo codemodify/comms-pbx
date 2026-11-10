@@ -34,7 +34,10 @@ type world struct {
 // newWorld is pbxd's SIP side on siptest's network, with tenant acme's
 // devices alice201 (any digest), bob202 (MD5 alone) and carol203 (from
 // 10.0.0.0/8 alone).
-func newWorld(t *testing.T) *world {
+func newWorld(t *testing.T) *world { return newWorldWith(t, nil) }
+
+// newWorldWith is newWorld with its settings changed by change.
+func newWorldWith(t *testing.T, change func(*Settings)) *world {
 	w := &world{t: t, network: siptest.NewNetwork(), location: registrar.NewLocation(),
 		guard: guard.New(guard.Settings{Failures: 3})}
 	directory := registrar.NewDirectory()
@@ -43,7 +46,7 @@ func newWorld(t *testing.T) *world {
 			Device: &pbxapi.Device{ExtensionID: "e-" + id, Username: username, Secret: secret, Digest: digest, AllowFrom: allow, MaxContacts: 2}}
 	}
 	directory.Load("t-acme", "acme", []pbxapi.Object{device("d1", "alice201", ""), device("d2", "bob202", pbxapi.DigestMD5), device("d3", "carol203", "", "10.0.0.0/8")})
-	server, err := Start(Settings{
+	settings := Settings{
 		Listen:    []string{"udp://:5060", "tcp://:5060"},
 		Domains:   registrar.Domains{Base: "pbx.example.com"},
 		Directory: directory, Location: w.location, Guard: w.guard,
@@ -54,7 +57,11 @@ func newWorld(t *testing.T) *world {
 			defer w.mutex.Unlock()
 			w.changes = append(w.changes, tenantID)
 		},
-	})
+	}
+	if change != nil {
+		change(&settings)
+	}
+	server, err := Start(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
