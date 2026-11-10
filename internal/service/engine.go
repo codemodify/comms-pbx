@@ -75,3 +75,19 @@ type noPrograms struct{}
 func (noPrograms) Run(context.Context, pbxapi.Object, engine.Channel, engine.Call) (string, error) {
 	return "", errors.New("programs are not connected yet (the call-control API)")
 }
+
+// Mailbox is an extension's voicemail box (internal/sipserver's Calls).
+func (thisRef *Service) Mailbox(ctx context.Context, tenantID, extensionID string) (pbxapi.Object, error) {
+	extension, err := thisRef.store.Object(ctx, extensionID)
+	if err != nil {
+		return pbxapi.Object{}, err
+	}
+	if extension.TenantID != tenantID || extension.Kind != pbxapi.KindExtension || extension.Extension.VoicemailID == "" {
+		return pbxapi.Object{}, pbxapi.ErrNotFound
+	}
+	box, err := thisRef.store.Object(ctx, extension.Extension.VoicemailID)
+	if err != nil || box.Kind != pbxapi.KindVoicemail || box.Disabled {
+		return pbxapi.Object{}, pbxapi.ErrNotFound
+	}
+	return box, nil
+}

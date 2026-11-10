@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -27,10 +26,9 @@ type Calls interface {
 	// Engine completes call (the calling extension, named by its ID) as it
 	// makes the engine.
 	Engine(ctx context.Context, call *engine.Call, direction string) (*engine.Engine, error)
+	// Mailbox is an extension's voicemail box.
+	Mailbox(ctx context.Context, tenantID, extensionID string) (pbxapi.Object, error)
 }
-
-// MaxMessage is the longest voicemail message taken.
-const MaxMessage = 3 * time.Minute
 
 // call takes an INVITE from a registered device through the call engine
 // (design D14): the caller's leg answered with pbxd's SDP, the
@@ -45,6 +43,10 @@ func (thisRef *Server) call(transaction *sip.ServerTransaction, credential regis
 	}
 	defer done()
 	to := request.URI.User
+	if to == VoicemailNumber {
+		thisRef.listen(ctx, caller, credential)
+		return
+	}
 	call := engine.Call{TenantID: credential.TenantID, To: to, Extension: &pbxapi.Object{ID: credential.ExtensionID}}
 	e, err := thisRef.settings.Calls.Engine(ctx, &call, "internal")
 	if err != nil {
@@ -477,53 +479,4 @@ func (thisRef bridger) Bridge(_ context.Context, a, b engine.Channel) error {
 	}
 	thisRef.server.bridge(x, y)
 	return nil
-}
-
-// voicemail takes a message: a beep, then what the caller says until they
-// hang up, press # or MaxMessage passes, into a WAV file in the box's
-// folder.
-type voicemail struct {
-	server   *Server
-	tenantID string
-}
-
-func (thisRef voicemail) Leave(ctx context.Context, box pbxapi.Object, channel engine.Channel, call engine.Call) error {
-	l, ok := channel.(*leg)
-	if !ok {
-		return errors.New("sipserver: a leg of another kind")
-	}
-	folder := thisRef.server.settings.Voicemail
-	if folder == "" {
-		return errors.New("no folder for voicemail")
-	}
-	beep, err := media.Tone("1000", "0.5 on", time.Second)
-	if err != nil {
-		return err
-	}
-	if _, err := l.media.PlaySamples(ctx, beep, false); err != nil {
-		return err
-	}
-	name := time.Now().UTC().Format("20060102T150405.000Z") + "-" + safe(call.From) + ".wav"
-	length, err := l.media.Record(ctx, filepath.Join(folder, thisRef.tenantID, box.ID, name), MaxMessage)
-	if err == nil && thisRef.server.settings.Log != nil {
-		thisRef.server.settings.Log.Infof("a message of %v from %s in voicemail %q", length.Round(time.Second), call.From, box.Name)
-	}
-	if errors.Is(err, context.Canceled) {
-		return nil // the caller hung up: the message is kept
-	}
-	return err
-}
-
-// safe is a caller's number as a file name's part.
-func safe(number string) string {
-	number = strings.Map(func(r rune) rune {
-		if r >= '0' && r <= '9' || r == '+' {
-			return r
-		}
-		return -1
-	}, number)
-	if number == "" {
-		return "unknown"
-	}
-	return number
 }

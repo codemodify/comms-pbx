@@ -54,8 +54,17 @@ on the local [goframework.io](https://goframework.io).
   `hold.wav`, else a beep every ten seconds), blind and attended
   transfer from the phones (REFER, with Replaces), forwarding and do not
   disturb as configured, busy callers told so (486), and each call
-  recorded (Calls pages). Not yet: trunks (milestone 5), browser calls
-  (WebRTC), G.722 and Opus, SRTP.
+  recorded (Calls pages).
+- Milestone 5, most of it: trunks register with their providers
+  (`pbxctl trunks`), calls come in from them to the tenant's DIDs through
+  the inbound routes and go out through the outbound routes (in the
+  trunk's number format, with the extension's outbound or emergency
+  caller ID); voicemail e-mails its owner (with the recording when the
+  box says so, through goframework's SMTP queue), lights the phones'
+  message-waiting lamps (SUBSCRIBE message-summary), and plays an
+  extension's messages when it dials `*97` (7 deletes, 4 plays again).
+  Not yet: program nodes' call-control API, the UIs' trunk and voicemail
+  views, browser calls (WebRTC), G.722 and Opus, SRTP.
 
 ## Build
 
@@ -115,6 +124,12 @@ SIP at; behind a NAT, give its public address:
 
 ```json
 {"media": {"address": "203.0.113.5", "firstPort": 10000, "lastPort": 20000}}
+```
+
+Voicemail's e-mail goes through a submission server:
+
+```json
+{"mail": {"server": "smtp.example.com:587", "username": "pbx@example.com", "password": "...", "from": "PBX <pbx@example.com>"}}
 ```
 
 A prompt plays the WAV file its `file` names, relative to the data

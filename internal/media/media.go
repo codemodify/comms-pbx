@@ -389,6 +389,16 @@ func (thisRef *Leg) Play(ctx context.Context, prompt pbxapi.Object, interruptibl
 	return thisRef.PlaySamples(ctx, samples, interruptible)
 }
 
+// PlayFile plays a WAV file, read each time (a voicemail message, not a
+// prompt kept).
+func (thisRef *Leg) PlayFile(ctx context.Context, path string, interruptible bool) (string, error) {
+	samples, err := readWAV(path)
+	if err != nil {
+		return "", err
+	}
+	return thisRef.PlaySamples(ctx, samples, interruptible)
+}
+
 // PlaySamples plays samples at Rate.
 func (thisRef *Leg) PlaySamples(ctx context.Context, samples []int16, interruptible bool) (string, error) {
 	thisRef.mutex.Lock()

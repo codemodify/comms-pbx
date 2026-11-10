@@ -44,11 +44,13 @@ import (
 	"github.com/codemodify/comms-pbx/pbxapi"
 	app "goframework.io/app-as-service-w-plugins"
 	"goframework.io/app-spec/protocol"
+	email "goframework.io/codecs-text-email"
 	config "goframework.io/config-json"
 	source "goframework.io/config-source-file"
 	logconfig "goframework.io/logging-config"
 	connections "goframework.io/networking-connections"
 	httpserver "goframework.io/networking-http-server"
+	smtp "goframework.io/networking-smtp"
 	"goframework.io/vfs"
 	disk "goframework.io/vfs-source-disk"
 
@@ -82,6 +84,20 @@ type Config struct {
 	SIP SIP `json:"sip,omitempty"`
 	// Media is where calls' audio flows (milestone 3 on).
 	Media Media `json:"media,omitempty"`
+	// Mail is the submission server voicemail's e-mail goes through; none
+	// is sent without it.
+	Mail *Mail `json:"mail,omitempty"`
+}
+
+// Mail is a submission server (RFC 6409): implicit TLS on 465, STARTTLS
+// otherwise.
+type Mail struct {
+	// Server is "smtp.example.com:587".
+	Server   string `json:"server"`
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+	// From is the sender: "PBX <pbx@example.com>".
+	From string `json:"from"`
 }
 
 // Media are the RTP settings.
@@ -323,6 +339,11 @@ func startSIP(config *Config, places disk.Places, telephony service.Telephony, p
 	if (mediaSettings.First == 0) != (mediaSettings.Last == 0) || mediaSettings.First > mediaSettings.Last || mediaSettings.First%2 != 0 {
 		return nil, fmt.Errorf("media: ports %d to %d: give both, the first even and below the last", mediaSettings.First, mediaSettings.Last)
 	}
+	if config.Mail != nil {
+		if err := startMail(config.Mail, places, &settings, log); err != nil {
+			return nil, err
+		}
+	}
 	settings.Media = media.New(mediaSettings)
 	if slices.ContainsFunc(listen, func(address string) bool {
 		return strings.HasPrefix(address, "tls://") || strings.HasPrefix(address, "wss://")
@@ -338,6 +359,44 @@ func startSIP(config *Config, places disk.Places, telephony service.Telephony, p
 		settings.Media.Close()
 	}
 	return server, err
+}
+
+// startMail gives the SIP server e-mail through goframework's SMTP queue,
+// kept on disk in the data folder's mail/ until delivered (tried again
+// after temporary failures, across restarts), for as long as pbxd runs.
+func startMail(config *Mail, places disk.Places, settings *sipserver.Settings, log sipserver.Log) error {
+	from, err := email.ParseAddress(config.From)
+	if err != nil {
+		return fmt.Errorf("mail: from %q: %w", config.From, err)
+	}
+	store, err := disk.Create(filepath.Join(places.Data, "mail"), 0o700)
+	if err != nil {
+		return fmt.Errorf("mail: %w", err)
+	}
+	var auth smtp.Auth
+	if config.Username != "" {
+		auth = smtp.Password(config.Username, config.Password)
+	}
+	queue, err := smtp.NewQueue(smtp.QueueSettings{
+		Store:    store,
+		Address:  config.Server,
+		Settings: smtp.Settings{Auth: auth},
+		Observe: func(event smtp.Event) {
+			if event.Err != nil {
+				log.Warningf("mail %s to %v: %s: %v", event.ID, event.To, event.Kind, event.Err)
+			}
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("mail: %w", err)
+	}
+	go queue.Run(context.Background()) // as long as pbxd: what is queued waits on disk
+	settings.MailFrom = *from
+	settings.Mail = func(ctx context.Context, message *email.Message) error {
+		_, err := queue.Enqueue(ctx, message)
+		return err
+	}
+	return nil
 }
 
 // webPage is the web UI's handler, its configuration's defaults filled in,

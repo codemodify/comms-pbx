@@ -29,6 +29,7 @@ import (
 	"github.com/codemodify/comms-pbx/internal/media"
 	"github.com/codemodify/comms-pbx/internal/registrar"
 	"github.com/codemodify/comms-pbx/pbxapi"
+	email "goframework.io/codecs-text-email"
 	sip "goframework.io/networking-sip"
 	"goframework.io/networking-sip/dialog"
 	"goframework.io/networking-sip/digest"
@@ -79,8 +80,12 @@ type Settings struct {
 	// Media is the server's from Start on: Close closes it.
 	Calls Calls
 	Media *media.Media
-	// Voicemail is the folder messages are kept in.
+	// Voicemail is the folder messages are kept in (internal/mailbox).
 	Voicemail string
+	// Mail sends e-mail (voicemail's notices), from MailFrom; none when
+	// nil.
+	Mail     func(ctx context.Context, message *email.Message) error
+	MailFrom email.Address
 }
 
 // Log is where the server tells what happens.
@@ -99,6 +104,7 @@ type Server struct {
 	qualify  sync.Mutex // one qualifying round at a time
 	legs     sync.Map   // *leg: the calls' legs, which a Replaces may name
 
+	mwi        subscriptions
 	trunkMutex sync.Mutex
 	trunks     map[string]*trunk // by ID
 	background sync.WaitGroup
@@ -273,6 +279,10 @@ func (thisRef *Server) request(transaction *sip.ServerTransaction) {
 	case sip.INVITE:
 		thisRef.call(transaction, credential)
 	case sip.SUBSCRIBE:
+		if dialog.ParseEvent(request.Header.Get("Event")).Package == "message-summary" {
+			thisRef.subscribe(transaction, credential)
+			return
+		}
 		_ = transaction.Reply(489, "")
 	default:
 		_ = transaction.Reply(501, "")

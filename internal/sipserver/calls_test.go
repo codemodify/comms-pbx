@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +15,8 @@ import (
 	"github.com/codemodify/comms-pbx/internal/model"
 	"github.com/codemodify/comms-pbx/internal/registrar"
 	"github.com/codemodify/comms-pbx/pbxapi"
+	email "goframework.io/codecs-text-email"
+	sip "goframework.io/networking-sip"
 	"goframework.io/networking-sip/dialog"
 	"goframework.io/networking-sip/siptest"
 )
@@ -34,16 +35,16 @@ func office() []pbxapi.Object {
 		{ID: "out-1", TenantID: "t-acme", Kind: pbxapi.KindOutbound, Name: "national", Outbound: &pbxapi.OutboundRoute{
 			Patterns: []pbxapi.DialPattern{{Prefix: "9", Match: "NXXNXXXXXX", Prepend: "+1"}}, TrunkIDs: []string{"trunk-1"}, Category: pbxapi.CategoryNational}},
 		extension("e-d1", "201", "Alice", ""), extension("e-d2", "202", "Bob", ""), extension("e-d3", "203", "Carol", "vm-carol"),
-		extension("e-d4", "204", "Dave", ""),
-		{ID: "vm-carol", TenantID: "t-acme", Kind: pbxapi.KindVoicemail, Name: "Carol's", Voicemail: &pbxapi.Voicemail{}},
+		extension("e-d4", "204", "Dave", "vm-carol"),
+		{ID: "vm-carol", TenantID: "t-acme", Kind: pbxapi.KindVoicemail, Name: "Carol's", Voicemail: &pbxapi.Voicemail{Email: "carol@example.com", Attach: true}},
 	}
 }
 
 // calls is the service's side for tests: the office's engine, and how
 // each call ended.
 type calls struct {
-	mutex sync.Mutex
-	ends  chan string
+	ends chan string
+	mail chan *email.Message // the e-mail sent
 }
 
 func (thisRef *calls) Engine(_ context.Context, call *engine.Call, _ string) (*engine.Engine, error) {
@@ -53,6 +54,14 @@ func (thisRef *calls) Engine(_ context.Context, call *engine.Call, _ string) (*e
 		call.Extension, call.From = &extension, extension.Number
 	}
 	return &engine.Engine{Graph: g, Clock: wallClock{}, Observer: &observer{ends: thisRef.ends}}, nil
+}
+
+func (thisRef *calls) Mailbox(_ context.Context, _, extensionID string) (pbxapi.Object, error) {
+	g := model.NewGraph(office())
+	if box, ok := g.ByID[g.ByID[extensionID].Extension.VoicemailID]; ok {
+		return box, nil
+	}
+	return pbxapi.Object{}, pbxapi.ErrNotFound
 }
 
 type wallClock struct{}
@@ -74,10 +83,15 @@ func (*observer) Answered(*pbxapi.Object) {}
 func (*observer) Hangup()                 {}
 
 func newCallWorld(t *testing.T) (*world, *calls) {
-	c := &calls{ends: make(chan string, 8)}
+	c := &calls{ends: make(chan string, 8), mail: make(chan *email.Message, 4)}
 	m := media.New(media.Settings{Address: netip.MustParseAddr("127.0.0.1"), First: 33000, Last: 33999})
 	w := newWorldWith(t, func(s *Settings) {
 		s.Calls, s.Media, s.Voicemail = c, m, t.TempDir()
+		s.MailFrom = email.Address{Name: "PBX", Address: "pbx@example.com"}
+		s.Mail = func(_ context.Context, message *email.Message) error {
+			c.mail <- message
+			return nil
+		}
 	})
 	return w, c
 }
@@ -245,7 +259,7 @@ func TestVoicemail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("voicemail: %v, %v", response, err)
 	}
-	time.Sleep(1500 * time.Millisecond) // the beep, then a message
+	time.Sleep(2500 * time.Millisecond) // the beep, then a message
 	call.End(ctx)
 	if end := c.end(t); !strings.HasPrefix(end, "voicemail:") {
 		t.Fatalf("the call: %s", end)
@@ -540,5 +554,93 @@ func TestTrunkRegistration(t *testing.T) {
 	defer two.Close()
 	if states := waitTrunks(t, two, "t-two", pbxapi.TrunkFailed); !strings.Contains(states[0].Detail, "401") && !strings.Contains(states[0].Detail, "refused") {
 		t.Fatalf("a wrong secret: %+v", states)
+	}
+}
+
+// leaveMessage calls carol's voicemail from phone and speaks for 2 s.
+func leaveMessage(t *testing.T, ctx context.Context, phone *siptest.Phone) {
+	t.Helper()
+	invitation, err := phone.Call(ctx, "sip:203@acme.pbx.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, response, err := invitation.Wait(ctx)
+	if err != nil {
+		t.Fatalf("voicemail: %v, %v", response, err)
+	}
+	time.Sleep(2500 * time.Millisecond)
+	call.End(ctx)
+}
+
+func TestMessageWaiting(t *testing.T) {
+	w, c := newCallWorld(t)
+	alice := registered(t, w, "192.0.2.10", "alice201")
+	dave := registered(t, w, "192.0.2.14", "dave204")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// dave's phone watches his box (carol's, in this office)
+	request := sip.NewRequest(sip.SUBSCRIBE, sip.MustParseURI("sip:204@acme.pbx.example.com"))
+	request.Header.Add("From", "<sip:dave204@acme.pbx.example.com>")
+	request.Header.Add("To", "<sip:204@acme.pbx.example.com>")
+	request.Header.Add("Event", "message-summary")
+	request.Header.Add("Accept", "application/simple-message-summary")
+	settings := dialog.SubscribeSettings{Settings: dave.DialogSettings(), Expires: time.Hour}
+	settings.Options = []sip.Option{sip.Next("udp://" + pbxAddress + ":5060")}
+	subscription, response, err := dialog.Subscribe(ctx, dave.Stack, request, settings)
+	if err != nil {
+		t.Fatalf("subscribing: %v, %v", response, err)
+	}
+	waiting := func() *dialog.MessageSummary {
+		t.Helper()
+		select {
+		case n := <-subscription.Notifications():
+			summary, err := dialog.ParseMessageSummary(n.Request.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return summary
+		case <-time.After(10 * time.Second):
+			t.Fatal("no NOTIFY")
+			return nil
+		}
+	}
+	if summary := waiting(); summary.Waiting {
+		t.Fatalf("an empty box: %+v", summary)
+	}
+
+	// alice leaves a message: the light comes on, the e-mail goes
+	leaveMessage(t, ctx, alice)
+	c.end(t)
+	if summary := waiting(); !summary.Waiting || summary.Classes[0].New != 1 {
+		t.Fatalf("after a message: %+v", summary)
+	}
+	select {
+	case message := <-c.mail:
+		if message.To[0].Address != "carol@example.com" || !strings.HasPrefix(message.Subject, "Voicemail from 201 (0:0") ||
+			len(message.Attachments) != 1 || message.Attachments[0].Type != "audio/wav" {
+			t.Fatalf("the e-mail: %+v", message)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no e-mail")
+	}
+
+	// dave listens (*97): the message, then 7 deletes it
+	invitation, err := dave.Call(ctx, "sip:*97@acme.pbx.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, response, err := invitation.Wait(ctx)
+	if err != nil {
+		t.Fatalf("*97: %v, %v", response, err)
+	}
+	// siptest's phones send no digits: the message is kept as heard
+	select {
+	case <-call.Done():
+	case <-time.After(15 * time.Second):
+		t.Fatal("*97 did not end")
+	}
+	if summary := waiting(); summary.Waiting || summary.Classes[0].Old != 1 {
+		t.Fatalf("after listening: %+v", summary)
 	}
 }
