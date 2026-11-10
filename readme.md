@@ -63,8 +63,11 @@ on the local [goframework.io](https://goframework.io).
   box says so, through goframework's SMTP queue), lights the phones'
   message-waiting lamps (SUBSCRIBE message-summary), and plays an
   extension's messages when it dials `*97` (7 deletes, 4 plays again).
-  Not yet: program nodes' call-control API, the UIs' trunk and voicemail
-  views, browser calls (WebRTC), G.722 and Opus, SRTP.
+  Program nodes hand calls to programs connected through `pbxapi.Control`
+  (answer, play, collect, transfer, return, hang up; replacing AGI and
+  ARI): see [examples/program](examples/program/main.go). Not yet: the
+  UIs' trunk and voicemail views, browser calls (WebRTC), G.722 and
+  Opus, SRTP.
 
 ## Build
 

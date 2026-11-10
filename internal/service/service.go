@@ -39,6 +39,7 @@ type Service struct {
 
 	telephony Telephony
 	lookups   *lookup.HTTP
+	programs  programs
 }
 
 // New returns the service over store; version is pbxd's.

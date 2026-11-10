@@ -63,6 +63,13 @@ type Bridger interface {
 	Bridge(ctx context.Context, a, b Channel) error
 }
 
+// Transfer is a program sending its call to a number (an extension's, a
+// ring group's, or one outside through the outbound routes, as the PBX
+// itself dials: without a class of service).
+type Transfer struct{ Number string }
+
+func (thisRef Transfer) Error() string { return "transferred to " + thisRef.Number }
+
 // Lookup asks an HTTP lookup node's URL where the call goes: the answer's
 // result, or ErrUnknown.
 type Lookup interface {
@@ -70,7 +77,8 @@ type Lookup interface {
 }
 
 // Programs hands a call to a program node's program, which returns a
-// result when it gives the call back; ErrUnknown when it keeps it.
+// result when it gives the call back; ErrUnknown when it keeps it (it hung
+// up); a Transfer when it sends the call to a number.
 type Programs interface {
 	Run(ctx context.Context, node pbxapi.Object, leg Channel, call Call) (string, error)
 }
@@ -332,7 +340,11 @@ func (thisRef *run) at(o pbxapi.Object) (pbxapi.Destination, bool) {
 		ctx, cancel := context.WithTimeout(thisRef.ctx, time.Duration(p.TimeoutSeconds)*time.Second)
 		result, err := thisRef.e.Programs.Run(ctx, o, thisRef.leg, thisRef.call)
 		cancel()
+		var transfer Transfer
 		switch {
+		case errors.As(err, &transfer):
+			thisRef.step(o, o.Kind, "program %q sends the call to %s", p.Program, transfer.Number)
+			return pbxapi.Destination{Kind: pbxapi.DestExternal, Number: transfer.Number}, false
 		case errors.Is(err, ErrUnknown):
 			thisRef.end("program", "the program drives the call from here")
 			return pbxapi.Destination{}, true

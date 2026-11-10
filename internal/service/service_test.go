@@ -65,6 +65,7 @@ func start(t *testing.T) pbx {
 		protocol.Implement[pbxapi.Config](pbx.Config(), pbxapi.Version),
 		protocol.Implement[pbxapi.Live](pbx.Live(), pbxapi.Version),
 		protocol.Implement[pbxapi.Calls](pbx.Calls(), pbxapi.Version),
+		protocol.Implement[pbxapi.Control](pbx.Control(), pbxapi.Version),
 	)
 	pbx.SetClients(clients)
 	if err := pbx.SetTelephony(ctx, telephony); err != nil {
@@ -90,6 +91,7 @@ type apis struct {
 	config     pbxapi.Config
 	live       pbxapi.Live
 	calls      pbxapi.Calls
+	control    pbxapi.Control
 }
 
 func connect(t *testing.T, address, token string, parts ...client.Part) (apis, error) {
@@ -102,7 +104,7 @@ func connect(t *testing.T, address, token string, parts ...client.Part) (apis, e
 	}
 	t.Cleanup(func() { connection.Close() })
 	return apis{connection, pbxapi.NewAuth(connection), pbxapi.NewSystem(connection), pbxapi.NewTenants(connection),
-		pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection), pbxapi.NewLive(connection), pbxapi.NewCalls(connection)}, nil
+		pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection), pbxapi.NewLive(connection), pbxapi.NewCalls(connection), pbxapi.NewControl(connection)}, nil
 }
 
 // must is value, panicking (failing the test, with the stack) on err.

@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/codemodify/comms-pbx/internal/cdr"
@@ -45,7 +44,7 @@ func (thisRef *Service) Engine(ctx context.Context, call *engine.Call, direction
 	return &engine.Engine{
 		Graph:    graph,
 		Lookup:   thisRef.lookups,
-		Programs: noPrograms{},
+		Programs: programRunner{thisRef},
 		Clock:    clock(thisRef.now),
 		Observer: recorded{Recorder: recorder, kept: func() {
 			thisRef.changed(context.Background(), pbxapi.Change{Kind: "call", ID: recorder.ID(), TenantID: call.TenantID, Op: "created"})
@@ -67,14 +66,6 @@ func (thisRef recorded) Hangup() {
 type clock func() time.Time
 
 func (thisRef clock) Now() time.Time { return thisRef() }
-
-// noPrograms stands for the program nodes' service until the call-control
-// API is (design D12's milestone 5): a program node takes its OnError.
-type noPrograms struct{}
-
-func (noPrograms) Run(context.Context, pbxapi.Object, engine.Channel, engine.Call) (string, error) {
-	return "", errors.New("programs are not connected yet (the call-control API)")
-}
 
 // Mailbox is an extension's voicemail box (internal/sipserver's Calls).
 func (thisRef *Service) Mailbox(ctx context.Context, tenantID, extensionID string) (pbxapi.Object, error) {

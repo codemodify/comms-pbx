@@ -261,6 +261,13 @@ func TestLookupAndProgramChoose(t *testing.T) {
 	if len(s.boxes) != 1 || s.boxes[0] != "general" {
 		t.Fatalf("bot failed: boxes %v, %s", s.boxes, s.end)
 	}
+	// the bot sends the caller to 202 itself
+	s = &script{lookup: func(pbxapi.Object) (string, error) { return "", nil },
+		program: func(pbxapi.Object) (string, error) { return "", Transfer{Number: "202"} }, ring: func([]string) (string, error) { return "bob's phone", nil }}
+	call(t, s, withNodes)
+	if len(s.rounds) != 1 || s.rounds[0][0] != "202" || !strings.Contains(strings.Join(s.steps, ";"), "sends the call to 202") {
+		t.Fatalf("bot transferred: rounds %v, steps %v, %s", s.rounds, s.steps, s.end)
+	}
 }
 
 func TestCallerHangsUpMidFlow(t *testing.T) {

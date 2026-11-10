@@ -44,12 +44,27 @@ export interface Ban {
 	count: number;
 }
 
+export interface CallEnded {
+	callId: string;
+	why: string;
+}
+
 export interface CallEvent {
 	at: string;
 	kind: string;
 	objectId?: string;
 	name?: string;
 	detail: string;
+}
+
+export interface CallOffer {
+	callId: string;
+	tenantId: string;
+	program: string;
+	nodeId: string;
+	from: string;
+	to: string;
+	params?: Record<string, string> | null;
 }
 
 export interface CallQuery {
@@ -414,7 +429,7 @@ export interface WeeklyHours {
 }
 
 export const AuthAPI = "github.com/codemodify/comms-pbx/pbxapi.Auth";
-export const AuthVersion = "0.4.0";
+export const AuthVersion = "0.5.0";
 
 export interface Auth {
 	ChangePassword(input: ChangePasswordInput, options?: CallOptions): Promise<void>;
@@ -435,7 +450,7 @@ export function newAuth(caller: Caller): Auth {
 }
 
 export const SystemAPI = "github.com/codemodify/comms-pbx/pbxapi.System";
-export const SystemVersion = "0.4.0";
+export const SystemVersion = "0.5.0";
 
 export interface System {
 	Info(options?: CallOptions): Promise<SystemInfo>;
@@ -450,7 +465,7 @@ export function newSystem(caller: Caller): System {
 }
 
 export const TenantsAPI = "github.com/codemodify/comms-pbx/pbxapi.Tenants";
-export const TenantsVersion = "0.4.0";
+export const TenantsVersion = "0.5.0";
 
 export interface Tenants {
 	Assign(input: AssignInput, options?: CallOptions): Promise<Assignment[] | null>;
@@ -477,7 +492,7 @@ export function newTenants(caller: Caller): Tenants {
 }
 
 export const UsersAPI = "github.com/codemodify/comms-pbx/pbxapi.Users";
-export const UsersVersion = "0.4.0";
+export const UsersVersion = "0.5.0";
 
 export interface Users {
 	Create(input: UserInput, options?: CallOptions): Promise<User>;
@@ -500,7 +515,7 @@ export function newUsers(caller: Caller): Users {
 }
 
 export const AuditAPI = "github.com/codemodify/comms-pbx/pbxapi.Audit";
-export const AuditVersion = "0.4.0";
+export const AuditVersion = "0.5.0";
 
 export interface Audit {
 	List(input: AuditQuery, options?: CallOptions): Promise<AuditEntry[] | null>;
@@ -515,7 +530,7 @@ export function newAudit(caller: Caller): Audit {
 }
 
 export const ConfigAPI = "github.com/codemodify/comms-pbx/pbxapi.Config";
-export const ConfigVersion = "0.4.0";
+export const ConfigVersion = "0.5.0";
 
 export interface Config {
 	Check(input: string, options?: CallOptions): Promise<Problem[] | null>;
@@ -544,7 +559,7 @@ export function newConfig(caller: Caller): Config {
 }
 
 export const LiveAPI = "github.com/codemodify/comms-pbx/pbxapi.Live";
-export const LiveVersion = "0.4.0";
+export const LiveVersion = "0.5.0";
 
 export interface Live {
 	Bans(options?: CallOptions): Promise<Ban[] | null>;
@@ -565,7 +580,7 @@ export function newLive(caller: Caller): Live {
 }
 
 export const CallsAPI = "github.com/codemodify/comms-pbx/pbxapi.Calls";
-export const CallsVersion = "0.4.0";
+export const CallsVersion = "0.5.0";
 
 export interface Calls {
 	Get(input: string, options?: CallOptions): Promise<CallRecord>;
@@ -582,10 +597,14 @@ export function newCalls(caller: Caller): Calls {
 }
 
 // The events Config's side publishes.
+export const EndedEvent = "pbx.call.ended";
+export const OfferedEvent = "pbx.call.offered";
 export const ChangedEvent = "pbx.changed";
 
 // ConfigEvents are the events Config's side publishes, each name to its payload's type.
 export interface ConfigEvents {
+	"pbx.call.ended": CallEnded;
+	"pbx.call.offered": CallOffer;
 	"pbx.changed": Change;
 }
 
