@@ -19,6 +19,17 @@ func NewAuth(caller protocol.Caller) Auth {
 
 type authStub struct{ caller protocol.Caller }
 
+// Auth's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[Auth](
+		protocol.Method{Name: "ChangePassword", Func: Auth.ChangePassword},
+		protocol.Method{Name: "Me", Func: Auth.Me},
+		protocol.Method{Name: "SignIn", Func: Auth.SignIn},
+		protocol.Method{Name: "SignOut", Func: Auth.SignOut},
+	)
+}
+
 func (thisRef authStub) SignIn(ctx context.Context, in SignInInput) (SignedIn, error) {
 	var out SignedIn
 	err := thisRef.caller.Invoke(ctx, authAPI+".SignIn", in, &out)

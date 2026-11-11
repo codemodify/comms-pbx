@@ -19,6 +19,18 @@ func NewUsers(caller protocol.Caller) Users {
 
 type usersStub struct{ caller protocol.Caller }
 
+// Users's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[Users](
+		protocol.Method{Name: "Create", Func: Users.Create},
+		protocol.Method{Name: "Delete", Func: Users.Delete},
+		protocol.Method{Name: "List", Func: Users.List},
+		protocol.Method{Name: "SetPassword", Func: Users.SetPassword},
+		protocol.Method{Name: "Update", Func: Users.Update},
+	)
+}
+
 func (thisRef usersStub) List(ctx context.Context, in string) ([]User, error) {
 	var out []User
 	err := thisRef.caller.Invoke(ctx, usersAPI+".List", in, &out)

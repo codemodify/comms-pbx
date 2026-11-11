@@ -19,6 +19,20 @@ func NewControl(caller protocol.Caller) Control {
 
 type controlStub struct{ caller protocol.Caller }
 
+// Control's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[Control](
+		protocol.Method{Name: "Answer", Func: Control.Answer},
+		protocol.Method{Name: "Collect", Func: Control.Collect},
+		protocol.Method{Name: "Hangup", Func: Control.Hangup},
+		protocol.Method{Name: "Play", Func: Control.Play},
+		protocol.Method{Name: "Return", Func: Control.Return},
+		protocol.Method{Name: "Serve", Func: Control.Serve},
+		protocol.Method{Name: "Transfer", Func: Control.Transfer},
+	)
+}
+
 func (thisRef controlStub) Serve(ctx context.Context, in ServeInput) error {
 	return thisRef.caller.Invoke(ctx, controlAPI+".Serve", in, nil)
 }

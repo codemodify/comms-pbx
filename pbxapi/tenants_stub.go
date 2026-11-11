@@ -19,6 +19,20 @@ func NewTenants(caller protocol.Caller) Tenants {
 
 type tenantsStub struct{ caller protocol.Caller }
 
+// Tenants's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[Tenants](
+		protocol.Method{Name: "Assign", Func: Tenants.Assign},
+		protocol.Method{Name: "Assignments", Func: Tenants.Assignments},
+		protocol.Method{Name: "Create", Func: Tenants.Create},
+		protocol.Method{Name: "Delete", Func: Tenants.Delete},
+		protocol.Method{Name: "List", Func: Tenants.List},
+		protocol.Method{Name: "Unassign", Func: Tenants.Unassign},
+		protocol.Method{Name: "Update", Func: Tenants.Update},
+	)
+}
+
 func (thisRef tenantsStub) List(ctx context.Context) ([]Tenant, error) {
 	var out []Tenant
 	err := thisRef.caller.Invoke(ctx, tenantsAPI+".List", nil, &out)

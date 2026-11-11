@@ -19,6 +19,21 @@ func NewConfig(caller protocol.Caller) Config {
 
 type configStub struct{ caller protocol.Caller }
 
+// Config's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[Config](
+		protocol.Method{Name: "Check", Func: Config.Check},
+		protocol.Method{Name: "Delete", Func: Config.Delete},
+		protocol.Method{Name: "Get", Func: Config.Get},
+		protocol.Method{Name: "List", Func: Config.List},
+		protocol.Method{Name: "Put", Func: Config.Put},
+		protocol.Method{Name: "PutMany", Func: Config.PutMany},
+		protocol.Method{Name: "Trace", Func: Config.Trace},
+		protocol.Method{Name: "UsedBy", Func: Config.UsedBy},
+	)
+}
+
 func (thisRef configStub) List(ctx context.Context, in ObjectQuery) ([]Object, error) {
 	var out []Object
 	err := thisRef.caller.Invoke(ctx, configAPI+".List", in, &out)

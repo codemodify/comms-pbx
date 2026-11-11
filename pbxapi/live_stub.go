@@ -19,6 +19,17 @@ func NewLive(caller protocol.Caller) Live {
 
 type liveStub struct{ caller protocol.Caller }
 
+// Live's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[Live](
+		protocol.Method{Name: "Bans", Func: Live.Bans},
+		protocol.Method{Name: "Registrations", Func: Live.Registrations},
+		protocol.Method{Name: "Trunks", Func: Live.Trunks},
+		protocol.Method{Name: "Unban", Func: Live.Unban},
+	)
+}
+
 func (thisRef liveStub) Registrations(ctx context.Context, in string) ([]Registration, error) {
 	var out []Registration
 	err := thisRef.caller.Invoke(ctx, liveAPI+".Registrations", in, &out)

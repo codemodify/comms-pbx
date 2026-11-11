@@ -19,6 +19,19 @@ func NewCalls(caller protocol.Caller) Calls {
 
 type callsStub struct{ caller protocol.Caller }
 
+// Calls's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[Calls](
+		protocol.Method{Name: "DeleteMessage", Func: Calls.DeleteMessage},
+		protocol.Method{Name: "Get", Func: Calls.Get},
+		protocol.Method{Name: "Heard", Func: Calls.Heard},
+		protocol.Method{Name: "List", Func: Calls.List},
+		protocol.Method{Name: "Messages", Func: Calls.Messages},
+		protocol.Method{Name: "Recording", Func: Calls.Recording},
+	)
+}
+
 func (thisRef callsStub) List(ctx context.Context, in CallQuery) ([]CallRecord, error) {
 	var out []CallRecord
 	err := thisRef.caller.Invoke(ctx, callsAPI+".List", in, &out)

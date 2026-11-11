@@ -19,6 +19,14 @@ func NewAudit(caller protocol.Caller) Audit {
 
 type auditStub struct{ caller protocol.Caller }
 
+// Audit's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[Audit](
+		protocol.Method{Name: "List", Func: Audit.List},
+	)
+}
+
 func (thisRef auditStub) List(ctx context.Context, in AuditQuery) ([]AuditEntry, error) {
 	var out []AuditEntry
 	err := thisRef.caller.Invoke(ctx, auditAPI+".List", in, &out)

@@ -19,6 +19,14 @@ func NewSystem(caller protocol.Caller) System {
 
 type systemStub struct{ caller protocol.Caller }
 
+// System's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[System](
+		protocol.Method{Name: "Info", Func: System.Info},
+	)
+}
+
 func (thisRef systemStub) Info(ctx context.Context) (SystemInfo, error) {
 	var out SystemInfo
 	err := thisRef.caller.Invoke(ctx, systemAPI+".Info", nil, &out)

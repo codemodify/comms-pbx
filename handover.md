@@ -292,3 +292,6 @@ Ask the owner before starting any of these; they say "go" to proceed.
   files.
 - The `todo` file lists items pinned for later decision (provisioning,
   regulation, recorded prompts, AI, fax and video, HA).
+
+## R93 adopted, 2026-11-12 (goframework app-spec fcff154, app-plugin 0d0a3ed)
+- pbxapi's nine stubs regenerated: each registers its interface's method table (protocol.RegisterMethods), checked by its *_stub_test.go; pbxd (stripped, linux/amd64) 20.65 -> 18.69 MB (-9.5%), no <ReflectMethod> in -dumpdep. After a change to pbxapi, `go generate ./pbxapi` as before.
