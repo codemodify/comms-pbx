@@ -1,6 +1,6 @@
 // Package link is the Go UIs' connection to pbxd (the TUI and the GUI):
 // where pbxd is, signing in, the token kept between runs, the API's stubs,
-// and pbxd's change events.
+// and pbxd's states.
 package link
 
 import (
@@ -16,6 +16,7 @@ import (
 
 	"github.com/codemodify/comms-pbx/pbxapi"
 	client "goframework.io/app-plugin/client"
+	"goframework.io/vfs"
 	disk "goframework.io/vfs-source-disk"
 
 	_ "goframework.io/app-spec/protocol/transport/tls"
@@ -168,10 +169,10 @@ func readTokens() (map[string]string, string, error) {
 		return nil, "", err
 	}
 	tokens := map[string]string{}
-	data, err := os.ReadFile(path)
+	data, err := disk.ReadFile(path)
 	if err == nil {
 		json.Unmarshal(data, &tokens)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, vfs.ErrNotExist) {
 		return nil, "", err
 	}
 	return tokens, path, nil
@@ -202,15 +203,13 @@ func SaveToken(address, token string) error {
 	} else {
 		tokens[address] = token
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := disk.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	data, _ := json.MarshalIndent(tokens, "", "\t")
-	temporary := path + ".new"
-	if err := os.WriteFile(temporary, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(temporary, path)
+	// atomically (a temporary file synced, then renamed over), only its
+	// user reading it (R32)
+	return disk.WriteFile(path, data, vfs.Mode(0o600))
 }
 
 // Who says who me is, for a title: "alice@acme (admin)".
