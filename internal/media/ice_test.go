@@ -47,9 +47,9 @@ func TestICE(t *testing.T) {
 }
 
 // TestICEFallsBack: a far end that answers an ICE offer without ICE (a
-// plain leg here, as a phone without ICE does) is sent plain RTP from the
-// default candidate's port, where it sends; an offer without ICE is
-// answered without it.
+// plain leg here, as a phone without ICE does) is sent plain RTP on the
+// agent's default candidates, the sockets the offer named (none bound
+// again); an offer without ICE is answered without it.
 func TestICEFallsBack(t *testing.T) {
 	m := New(Settings{First: 37000, Last: 37999})
 	defer m.Close()
@@ -70,8 +70,13 @@ func TestICEFallsBack(t *testing.T) {
 	if err := caller.Answered(answer); err != nil {
 		t.Fatal(err)
 	}
-	if caller.agent != nil || caller.port() != port {
-		t.Fatalf("after an answer without ICE: an agent still %v, port %d (offered %d)", caller.agent != nil, caller.port(), port)
+	selected, ok := caller.agent.Selected(1)
+	if !ok || caller.port() != port || int(selected.Local.Address.Port()) != port ||
+		selected.Remote.Address.Port() != callee.session.LocalAddr().Port() {
+		t.Fatalf("after an answer without ICE: port %d (offered %d), %+v", caller.port(), port, selected)
+	}
+	if rtcp, ok := caller.agent.Selected(2); !ok || int(rtcp.Local.Address.Port()) != port+1 {
+		t.Fatalf("RTCP %+v", rtcp)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

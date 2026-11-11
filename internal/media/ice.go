@@ -19,7 +19,7 @@ import (
 // range, RTP and RTCP as two components; the offerer controls. The leg's
 // RTP session runs over the agent's components, which carry nothing until
 // a pair is selected. A far end that answers without ICE is sent plain
-// RTP from the default candidate's ports (fallBack, a workaround: R76).
+// RTP on the default candidates, the agent's own sockets (direct).
 
 // gatherTime bounds a leg's gathering: host candidates only, so it is at
 // once in practice.
@@ -150,14 +150,17 @@ func (thisRef *Leg) withICE(local sdp.Local) sdp.Local {
 }
 
 // agreeICE gives the agent the far end's ICE and starts its checks, once;
-// a far end without ICE has the leg fall back to plain RTP. It runs before
-// the leg's session is read or shared (at its first agreement).
+// a far end without ICE is sent plain RTP on the default candidates, at
+// each agreement (a re-INVITE may move it). The checks start before the
+// leg's session is read or shared (at its first agreement).
 func (thisRef *Leg) agreeICE(stream *sdp.Stream) error {
-	if thisRef.agent == nil || thisRef.checking {
+	switch {
+	case thisRef.agent == nil:
 		return nil
-	}
-	if stream.ICE.Ufrag == "" {
-		return thisRef.fallBack()
+	case thisRef.direct || !thisRef.checking && stream.ICE.Ufrag == "":
+		return thisRef.directTo(stream)
+	case thisRef.checking:
+		return nil
 	}
 	if err := thisRef.agent.SetRemote(ice.RemoteFromSDP(stream.ICE, stream.Candidates)); err != nil {
 		return fmt.Errorf("media: ICE: %w", err)
@@ -179,28 +182,20 @@ func (thisRef *Leg) agreeICE(stream *sdp.Stream) error {
 	return nil
 }
 
-// fallBack is the leg of a far end that answered without ICE: its agent
-// closed, a plain RTP session on the default candidate's ports, where the
-// far end sends (RFC 8445 5.2's default candidate). A port taken
-// meanwhile fails the leg.
-//
-// R76: networking-ice gives no way to keep the agent's default candidate
-// as the path to a peer without ICE; this leg rebinds its ports instead.
-func (thisRef *Leg) fallBack() error { // R76
-	candidate, ok := thisRef.agent.Default(1)
-	thisRef.agent.Close()
-	thisRef.session.Close()
-	thisRef.agent = nil
-	if !ok {
-		return errors.New("media: ICE: no default candidate")
+// directTo has the agent send to and take from a far end that answered
+// without ICE on its default candidates, the sockets the offer named
+// (RFC 8839: the default candidates are used then): RTP to the stream's
+// address, RTCP to its RTCP address. An address of no use (a hold's
+// 0.0.0.0) leaves the component where it was.
+func (thisRef *Leg) directTo(stream *sdp.Stream) error {
+	for component, remote := range []netip.AddrPort{stream.Remote, stream.RemoteRTCP} {
+		if !remote.IsValid() || remote.Addr().IsUnspecified() || remote.Port() == 0 {
+			continue
+		}
+		if err := thisRef.agent.Direct(component+1, remote); err != nil {
+			return fmt.Errorf("media: ICE: a far end without it: %w", err)
+		}
 	}
-	// every address, as a plain leg's, on the port the far end was given
-	// (the candidate's address may be a NAT's)
-	port := int(candidate.Address.Port())
-	session, err := rtp.NewSession(rtp.Settings{Ports: rtp.Range(port, port+1), ClockRate: Rate})
-	if err != nil {
-		return fmt.Errorf("media: ICE: the far end has none, and its port: %w", err)
-	}
-	thisRef.session = session
+	thisRef.direct = true
 	return nil
 }

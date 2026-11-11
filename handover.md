@@ -1,4 +1,4 @@
-# Handover: comms-pbx (as of 2026-11-11: a538fd7, nothing uncommitted)
+# Handover: comms-pbx (as of 2026-11-11: R76 adopted, nothing uncommitted)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it
@@ -191,13 +191,15 @@ real provider.
     its legs (internal/media/ice.go: OfferICE controlling, AnswerICE
     controlled), host candidates on the leg's address, or on the
     interfaces carrying it when it is a NAT's; `media.Settings.ICEAddresses`
-    for tests. A far end answering without ICE gets plain RTP from the
-    default candidate's port (fallBack, a workaround, R76). No STUN/TURN
+    for tests. A far end answering without ICE gets plain RTP on the
+    agent's default candidates, its own sockets (networking-ice's
+    Agent.Direct, R76; `directTo`, again at each re-INVITE). No STUN/TURN
     servers, no ICE restart, no trickle. **Unverified:** against a real
     Asterisk, behind a NAT, or beyond loopback. DTLS/SRTP stay LAN-only
     (the owner's rule): untouched.
 - **R33/R34 (52d7b4f).** No spelled GOFRAMEWORK_DESKTOP_UI_* names in
-  comms-pbx; its one workaround (the ICE fallback) is tagged `R76`.
+  comms-pbx; its one workaround (the ICE fallback) was tagged `R76`,
+  gone since R76 was adopted (below).
 - Tests added: service TestStatesReachOnlyThoseWhoMaySeeThem; link
   TestTokensAreKeptForTheirUserAlone, TestWhatMoved; sipserver
   TestPhonesHuntedByQ, TestTrunkCallsWithICE (and the quality check in
@@ -207,6 +209,20 @@ real provider.
 - Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...`;
   goframework's footprint check. No live run, no browser check (not
   allowed on the host in this round).
+
+## R76 adopted (2026-11-11)
+
+- internal/media/ice.go: a far end that answers an ICE offer without ICE
+  keeps the leg's agent: `directTo` calls networking-ice's
+  `Agent.Direct(1, stream.Remote)` and `Direct(2, stream.RemoteRTCP)`, so
+  RTP and RTCP go from the very sockets the offer named. The old
+  `fallBack` (agent closed, a plain session bound again on the same
+  ports, racing anyone for them) is gone; no `R76` tag left. A re-INVITE
+  moving the far end calls Direct again; a hold's 0.0.0.0 leaves it.
+- Checked: TestICEFallsBack (the selected pairs' local ports are the
+  offered RTP and RTCP ports, the remote the plain leg's, a second of
+  tone heard), TestTrunkCallsWithICE, `go test -race ./...`, vet on
+  linux, windows, darwin, freebsd.
 
 ## The web UI as its own program (R30, R38; 2026-11-10, committed 10d7e5b, aea1e3d)
 
@@ -245,10 +261,10 @@ real provider.
 
 ## Next steps (proposed to the owner, not yet started)
 
-0. Adopt R76 when networking-ice keeps the default candidate as the path
-   to a peer without ICE: drop `fallBack`'s rebinding. Try the ICE trunk
-   against a real Asterisk (ice_support=yes) in a VM, when the owner
-   wants it.
+0. Try the ICE trunk against a real Asterisk (ice_support=yes) and a
+   plain phone beside it in a VM, when the owner wants it. (R76 adopted
+   2026-11-11: `fallBack` and its rebinding gone, `directTo` on
+   networking-ice's Agent.Direct.)
 1. Softphones: the TUI's (milestone 6, audio through
    goframework's system-audio-* and audio-playback), the web UI's browser
    phone (milestone 7, networking-webrtc: ICE-lite, DTLS-SRTP, G.711),

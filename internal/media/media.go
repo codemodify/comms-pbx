@@ -125,6 +125,7 @@ type Leg struct {
 
 	agent    *ice.Agent // with ICE (ice.go): the full agent the session runs over; nil without
 	checking bool       // its checks started (at the first agreement, before the leg is shared)
+	direct   bool       // the far end answered without ICE: the agent sends on its default candidates (Direct)
 }
 
 func (thisRef *Media) newLeg(address netip.Addr) (*Leg, error) {
