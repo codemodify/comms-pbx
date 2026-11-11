@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -55,9 +56,11 @@ type PBX struct {
 // Options are how a UI connects.
 type Options struct {
 	Address, Name, Version, Token string
-	// Changed is told each change pbxd publishes, on a goroutine of the
-	// connection's.
-	Changed func(pbxapi.Change)
+	// Changed is told, on a goroutine of the connection's, which of
+	// pbxapi's states moved (TenantsState, UsersState, ...) and in which
+	// tenants ("" the install's): at each connection what the client may
+	// see, then after each change, a burst of them coming as one (R13).
+	Changed func(state string, tenants []string)
 	// Connected is told when the connection is made (true) and lost.
 	Connected func(bool)
 }
@@ -68,7 +71,7 @@ type Options struct {
 func Connect(ctx context.Context, options Options) (*PBX, error) {
 	parts := []client.Part{}
 	if options.Changed != nil {
-		parts = append(parts, client.OnEvent(pbxapi.ChangedEvent, func(_ context.Context, change pbxapi.Change) { options.Changed(change) }))
+		parts = statesParts(options.Changed)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -87,6 +90,42 @@ func Connect(ctx context.Context, options Options) (*PBX, error) {
 	}
 	return &PBX{options.Address, connection, pbxapi.NewAuth(connection), pbxapi.NewSystem(connection), pbxapi.NewTenants(connection),
 		pbxapi.NewUsers(connection), pbxapi.NewAudit(connection), pbxapi.NewConfig(connection), pbxapi.NewLive(connection), pbxapi.NewCalls(connection)}, nil
+}
+
+// statesParts take pbxapi's states for changed: each state's versions
+// against those it had, telling the tenants whose version moved, came or
+// went. The handlers take turns (the client's), so had needs no lock.
+func statesParts(changed func(state string, tenants []string)) []client.Part {
+	had := map[string]pbxapi.Versions{}
+	parts := []client.Part{}
+	for state := range pbxapi.States {
+		parts = append(parts, client.OnState(state, func(_ context.Context, versions pbxapi.Versions) {
+			before, ok := had[state]
+			had[state] = versions
+			if tenants := moved(before, versions); !ok || len(tenants) > 0 {
+				changed(state, tenants)
+			}
+		}))
+	}
+	return parts
+}
+
+// moved are the tenants whose version differs between before and after,
+// sorted: moved on, come or gone.
+func moved(before, after pbxapi.Versions) []string {
+	var tenants []string
+	for tenant, version := range after {
+		if v, was := before[tenant]; !was || v != version {
+			tenants = append(tenants, tenant)
+		}
+	}
+	for tenant := range before {
+		if _, is := after[tenant]; !is {
+			tenants = append(tenants, tenant)
+		}
+	}
+	slices.Sort(tenants)
+	return tenants
 }
 
 // Close ends the connection.

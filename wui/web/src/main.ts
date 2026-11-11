@@ -67,7 +67,13 @@ async function open(token: string): Promise<void> {
 			url: clientsURL, name: "web", version: "0.1.0", token, reconnect: true,
 			onConnected: () => status("connected"),
 			onDisconnected: () => status("connection lost, connecting again…"),
-			events: { [api.ChangedEvent]: () => refresh() },
+			// pbxd's states (R13): what this client may see of each kind,
+			// a version for each tenant; the page shown is fetched again
+			// once for the states that move together
+			states: api.configStates({
+				[api.TenantsState]: changed, [api.UsersState]: changed, [api.ObjectsState]: changed,
+				[api.RegistrationsState]: changed, [api.VoicemailState]: changed, [api.CallsState]: changed,
+			}),
 		});
 	} catch (error) {
 		if (token && error instanceof RefusedError) {
@@ -205,6 +211,18 @@ function select(index: number): void {
 
 function refresh(): void {
 	pages[shown]?.refresh().catch((error) => toast(message(error), "failure"));
+}
+
+// changed refreshes the page shown once for the states that moved
+// together: at a connection every state comes at once.
+let refreshing = false;
+function changed(): void {
+	if (refreshing) return;
+	refreshing = true;
+	setTimeout(() => {
+		refreshing = false;
+		refresh();
+	}, 0);
 }
 
 // table is a table of rows; a row's click runs open when given.

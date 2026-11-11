@@ -60,6 +60,7 @@ func start(t *testing.T) pbx {
 		Listen:       []string{socket, "ws://127.0.0.1:0/clients"},
 		LocalSockets: true,
 		Admit:        pbx.Admit,
+		Connected:    pbx.Connected,
 		// pbx-wui on this machine, as pbxd has it with a "wui" (R47)
 		Proxies: clienthost.Proxies{Trusted: []string{clienthost.Loopback}},
 	},

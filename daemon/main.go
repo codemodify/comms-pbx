@@ -240,6 +240,8 @@ func main() {
 				// the Unix socket's clients are the machine's administrator
 				LocalSockets: true,
 				Admit:        pbx.Admit,
+				// each client's own states, what it may see (R13)
+				Connected: pbx.Connected,
 			},
 				app.Implement[pbxapi.Auth](pbx.Auth(), pbxapi.Version),
 				app.Implement[pbxapi.System](pbx.System(), pbxapi.Version),

@@ -40,11 +40,14 @@ type Service struct {
 	telephony Telephony
 	lookups   *lookup.HTTP
 	programs  programs
+	states    *states
 }
 
 // New returns the service over store; version is pbxd's.
 func New(store *store.Store, version string) *Service {
-	return &Service{store: store, version: version, started: time.Now().UTC(), throttle: newThrottle(), now: time.Now, lookups: lookup.New(false)}
+	started := time.Now().UTC()
+	return &Service{store: store, version: version, started: started, throttle: newThrottle(), now: time.Now, lookups: lookup.New(false),
+		states: newStates(uint64(started.UnixMicro()))}
 }
 
 // SetClients gives the service the connected clients, once they exist.
@@ -184,8 +187,10 @@ func (thisRef *Service) record(ctx context.Context, p principal, tenantID, actio
 	return nil
 }
 
-// changed tells every client that may read it of change.
+// changed tells every client that may read it of change: its state's new
+// value (states.go), and pbx.changed to the clients that still take it.
 func (thisRef *Service) changed(ctx context.Context, change pbxapi.Change) {
+	thisRef.changedState(ctx, change)
 	if thisRef.clients == nil {
 		return
 	}
@@ -193,13 +198,7 @@ func (thisRef *Service) changed(ctx context.Context, change pbxapi.Change) {
 		if !client.Takes(pbxapi.ChangedEvent) {
 			continue
 		}
-		p, err := thisRef.principalOf(ctx, client.Identity())
-		if err != nil {
-			continue
-		}
-		if p.sees(change.TenantID) || (change.Kind == "user" && change.ID == p.user.ID) ||
-			(change.Kind == "object" && p.role == pbxapi.RoleUser && change.TenantID == p.tenantID) ||
-			(change.Kind == "tenant" && change.ID == p.tenantID) {
+		if p, err := thisRef.principalOf(ctx, client.Identity()); err == nil && seen(p, change) {
 			client.Publish(pbxapi.ChangedEvent, change)
 		}
 	}

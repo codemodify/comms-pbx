@@ -449,7 +449,7 @@ export interface WeeklyHours {
 }
 
 export const AuthAPI = "github.com/codemodify/comms-pbx/pbxapi.Auth";
-export const AuthVersion = "0.6.0";
+export const AuthVersion = "0.7.0";
 
 export interface Auth {
 	ChangePassword(input: ChangePasswordInput, options?: CallOptions): Promise<void>;
@@ -470,7 +470,7 @@ export function newAuth(caller: Caller): Auth {
 }
 
 export const SystemAPI = "github.com/codemodify/comms-pbx/pbxapi.System";
-export const SystemVersion = "0.6.0";
+export const SystemVersion = "0.7.0";
 
 export interface System {
 	Info(options?: CallOptions): Promise<SystemInfo>;
@@ -485,7 +485,7 @@ export function newSystem(caller: Caller): System {
 }
 
 export const TenantsAPI = "github.com/codemodify/comms-pbx/pbxapi.Tenants";
-export const TenantsVersion = "0.6.0";
+export const TenantsVersion = "0.7.0";
 
 export interface Tenants {
 	Assign(input: AssignInput, options?: CallOptions): Promise<Assignment[] | null>;
@@ -512,7 +512,7 @@ export function newTenants(caller: Caller): Tenants {
 }
 
 export const UsersAPI = "github.com/codemodify/comms-pbx/pbxapi.Users";
-export const UsersVersion = "0.6.0";
+export const UsersVersion = "0.7.0";
 
 export interface Users {
 	Create(input: UserInput, options?: CallOptions): Promise<User>;
@@ -535,7 +535,7 @@ export function newUsers(caller: Caller): Users {
 }
 
 export const AuditAPI = "github.com/codemodify/comms-pbx/pbxapi.Audit";
-export const AuditVersion = "0.6.0";
+export const AuditVersion = "0.7.0";
 
 export interface Audit {
 	List(input: AuditQuery, options?: CallOptions): Promise<AuditEntry[] | null>;
@@ -550,7 +550,7 @@ export function newAudit(caller: Caller): Audit {
 }
 
 export const ConfigAPI = "github.com/codemodify/comms-pbx/pbxapi.Config";
-export const ConfigVersion = "0.6.0";
+export const ConfigVersion = "0.7.0";
 
 export interface Config {
 	Check(input: string, options?: CallOptions): Promise<Problem[] | null>;
@@ -579,7 +579,7 @@ export function newConfig(caller: Caller): Config {
 }
 
 export const LiveAPI = "github.com/codemodify/comms-pbx/pbxapi.Live";
-export const LiveVersion = "0.6.0";
+export const LiveVersion = "0.7.0";
 
 export interface Live {
 	Bans(options?: CallOptions): Promise<Ban[] | null>;
@@ -600,7 +600,7 @@ export function newLive(caller: Caller): Live {
 }
 
 export const CallsAPI = "github.com/codemodify/comms-pbx/pbxapi.Calls";
-export const CallsVersion = "0.6.0";
+export const CallsVersion = "0.7.0";
 
 export interface Calls {
 	DeleteMessage(input: MessageRef, options?: CallOptions): Promise<void>;
@@ -641,6 +641,31 @@ export interface ConfigEvents {
 // payload and given a kept event's cursor after it.
 export function configEvents(handlers: { [Name in keyof ConfigEvents]?: (payload: ConfigEvents[Name], cursor?: Cursor) => unknown }): Record<string, (payload: unknown, cursor?: Cursor) => unknown> {
 	return handlers as Record<string, (payload: unknown, cursor?: Cursor) => unknown>;
+}
+
+// The states Config's side keeps.
+export const CallsState = "pbx.calls";
+export const ObjectsState = "pbx.objects";
+export const RegistrationsState = "pbx.registrations";
+export const TenantsState = "pbx.tenants";
+export const UsersState = "pbx.users";
+export const VoicemailState = "pbx.voicemail";
+
+// ConfigStates are the states Config's side keeps, each name to its value's type.
+export interface ConfigStates {
+	"pbx.calls": Record<string, number> | null;
+	"pbx.objects": Record<string, number> | null;
+	"pbx.registrations": Record<string, number> | null;
+	"pbx.tenants": Record<string, number> | null;
+	"pbx.users": Record<string, number> | null;
+	"pbx.voicemail": Record<string, number> | null;
+}
+
+// configStates makes connect's states option from handlers of Config's states, each
+// typed by its value and given its revision (none from an application of
+// an earlier release) and whether it was deleted (its value undefined then).
+export function configStates(handlers: { [Name in keyof ConfigStates]?: (value: ConfigStates[Name], revision?: number, deleted?: boolean) => unknown }): Record<string, (value: unknown, revision?: number, deleted?: boolean) => unknown> {
+	return handlers as Record<string, (value: unknown, revision?: number, deleted?: boolean) => unknown>;
 }
 
 // AuthImplementation is Auth as a client implements it, to offer it.

@@ -28,10 +28,10 @@ import (
 )
 
 //go:generate go run goframework.io/app-plugin/stub Auth System Tenants Users Audit
-//go:generate go run goframework.io/app-plugin/stub -typescript ../wui/web/src/pbxapi.ts -client app-client-typescript -events Config=Events Auth System Tenants Users Audit Config Live Calls
+//go:generate go run goframework.io/app-plugin/stub -typescript ../wui/web/src/pbxapi.ts -client app-client-typescript -events Config=Events -states Config=States Auth System Tenants Users Audit Config Live Calls
 
 // Version is the API's version.
-const Version = "0.6.0"
+const Version = "0.7.0"
 
 // SocketName is pbxd's Unix socket's name in its runtime folder.
 const SocketName = "pbxd.sock"
@@ -262,8 +262,53 @@ type AuditEntry struct {
 	Detail   string    `json:"detail,omitempty"`
 }
 
+// The states pbxd keeps for each client (goframework's newest-state
+// channel, R13): one for each kind of thing a UI shows, its value the
+// Versions of what that client may see of it. A UI takes them
+// (client.OnState, the TypeScript client's states) in place of
+// ChangedEvent: at each connection the versions as they stand, then each
+// newer value, a burst of changes coming as one; it fetches what it shows
+// again when a version it had moves.
+const (
+	TenantsState       = "pbx.tenants"       // the tenants
+	UsersState         = "pbx.users"         // the users (for a user, their own)
+	ObjectsState       = "pbx.objects"       // the configuration's objects
+	RegistrationsState = "pbx.registrations" // the phones registered
+	VoicemailState     = "pbx.voicemail"     // the voicemail boxes' messages
+	CallsState         = "pbx.calls"         // the call records
+)
+
+// Versions are a state's value: for each tenant the client may see ("" for
+// the install's own, the providers'), a version that moves at each change.
+// Versions start afresh, from pbxd's start time, each time pbxd starts.
+type Versions map[string]uint64
+
+// States are the states pbxd keeps, for Describe and the TypeScript stubs.
+var States = protocol.States{TenantsState: Versions{}, UsersState: Versions{}, ObjectsState: Versions{},
+	RegistrationsState: Versions{}, VoicemailState: Versions{}, CallsState: Versions{}}
+
+// StateOf is the state that changes with a Change's Kind, "" for none.
+func StateOf(kind string) string {
+	switch kind {
+	case "tenant":
+		return TenantsState
+	case "user":
+		return UsersState
+	case "object":
+		return ObjectsState
+	case "registration":
+		return RegistrationsState
+	case "voicemail":
+		return VoicemailState
+	case "call":
+		return CallsState
+	}
+	return ""
+}
+
 // ChangedEvent is published, with a Change, to every client that may read
-// the changed object.
+// the changed object and takes it. Deprecated: the UIs take the States
+// (R13); it stays for the API's other clients until pbxapi 1.0.
 const ChangedEvent = "pbx.changed"
 
 // Change says what changed: Kind ("tenant", "user"), the object's ID, its

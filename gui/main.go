@@ -109,6 +109,7 @@ type gui struct {
 	me         pbxapi.Me
 	status     *widgets.StatusBar
 	generation atomic.Int64
+	refreshing atomic.Bool // a refresh for states that moved is on its way
 
 	tenant pbxapi.Tenant // the tenant shown
 	tabs   *widgets.TabView
@@ -157,7 +158,15 @@ func (thisRef *gui) connect(token string) {
 	generation := thisRef.generation.Add(1)
 	pbx, err := link.Connect(thisRef.ctx, link.Options{
 		Address: thisRef.address, Name: "pbx-gui", Version: Version, Token: token,
-		Changed: func(pbxapi.Change) { thisRef.post(thisRef.refresh) },
+		Changed: func(string, []string) {
+			// one refresh for the states that moved together (R13)
+			if thisRef.refreshing.CompareAndSwap(false, true) {
+				thisRef.post(func() {
+					thisRef.refreshing.Store(false)
+					thisRef.refresh()
+				})
+			}
+		},
 		Connected: func(connected bool) {
 			thisRef.post(func() {
 				if thisRef.generation.Load() != generation {

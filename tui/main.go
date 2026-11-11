@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync/atomic"
 
 	"github.com/codemodify/comms-pbx/internal/link"
@@ -91,6 +92,7 @@ type tui struct {
 	body    *ui.Flex
 
 	generation atomic.Int64 // of the connection being made or kept
+	refreshing bool         // a refresh for states that moved is on its way
 
 	tenant   pbxapi.Tenant // the tenant shown
 	tabs     *widgets.Tabs
@@ -122,7 +124,7 @@ func (thisRef *tui) connect(token string) {
 	generation := thisRef.generation.Add(1) // a connection given up on says nothing more
 	pbx, err := link.Connect(thisRef.ctx, link.Options{
 		Address: thisRef.address, Name: "pbx-tui", Version: Version, Token: token,
-		Changed: func(change pbxapi.Change) { thisRef.app.Do(func() { thisRef.changed(change) }) },
+		Changed: func(state string, tenants []string) { thisRef.app.Do(func() { thisRef.changed(state, tenants) }) },
 		Connected: func(connected bool) {
 			thisRef.app.Do(func() {
 				if thisRef.generation.Load() != generation {
@@ -284,24 +286,36 @@ func (thisRef *tui) refresh() {
 	}
 }
 
-// changed refreshes the page shown when pbxd says something changed.
-func (thisRef *tui) changed(change pbxapi.Change) {
-	if change.Kind == "tenant" && thisRef.me.Role == pbxapi.RoleProvider && thisRef.tenant.ID == "" && change.Op == "created" {
-		thisRef.tenant.ID = change.ID
-		thisRef.call(func(ctx context.Context) error {
-			tenants, err := thisRef.pbx.Tenants.List(ctx)
-			thisRef.app.Do(func() {
-				for _, tenant := range tenants {
-					if tenant.ID == change.ID {
-						thisRef.tenant = tenant
+// changed refreshes the page shown when one of pbxd's states moved (R13),
+// once for the states that moved together; a provider shown no tenant is
+// shown the first that comes.
+func (thisRef *tui) changed(state string, tenants []string) {
+	if state == pbxapi.TenantsState && thisRef.me.Role == pbxapi.RoleProvider && thisRef.tenant.ID == "" {
+		if i := slices.IndexFunc(tenants, func(id string) bool { return id != "" }); i >= 0 {
+			id := tenants[i]
+			thisRef.tenant.ID = id
+			thisRef.call(func(ctx context.Context) error {
+				all, err := thisRef.pbx.Tenants.List(ctx)
+				thisRef.app.Do(func() {
+					for _, tenant := range all {
+						if tenant.ID == id {
+							thisRef.tenant = tenant
+						}
 					}
-				}
-				thisRef.showWho()
+					thisRef.showWho()
+				})
+				return err
 			})
-			return err
-		})
+		}
 	}
-	thisRef.refresh()
+	if thisRef.refreshing {
+		return
+	}
+	thisRef.refreshing = true
+	go thisRef.app.Do(func() {
+		thisRef.refreshing = false
+		thisRef.refresh()
+	})
 }
 
 func (thisRef *tui) chooseTenant() {
