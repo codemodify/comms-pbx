@@ -74,4 +74,3 @@ func TestWhatMoved(t *testing.T) {
 		t.Error("a part for each state")
 	}
 }
-
