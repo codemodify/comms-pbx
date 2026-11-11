@@ -1,4 +1,4 @@
-# Handover: comms-pbx (as of 2026-11-10: e99245c, and the web UI's move uncommitted)
+# Handover: comms-pbx (as of 2026-11-11: a538fd7, nothing uncommitted)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it
@@ -22,7 +22,8 @@ which serves the page and passes its WebSocket on to pbxd), plus
 `pbxctl` for scripts. Multi-tenant: a provider runs it, and
 tenants (companies) have admins, operators and users. It is built on
 the local goframework.io workspace at `~/go/src/goframework.io` (last
-checked at framework commit a1555b8).
+checked 2026-11-11, workspace at 814be11, app-spec 491a057, app-plugin
+154efcc, app-client-typescript fed14c0).
 
 ## The owner's rules (follow them)
 
@@ -63,8 +64,15 @@ cd pbxapi && GOPROXY=off go generate ./...   # after changing pbxapi: Go and Typ
   wrongly for this workspace setup.
 - After changing `wui/web/src/main.ts`, run `wui/web/build.sh` and
   commit the rebuilt `internal/wui/frontend/app.js` too.
-- After changing `pbxapi`, bump `pbxapi.Version` (now 0.6.0) and
+- After changing `pbxapi`, bump `pbxapi.Version` (now 0.7.0) and
   regenerate the stubs, which also rewrites `wui/web/src/pbxapi.ts`.
+- On the host, run go only as the suite's CLAUDE.md says: through
+  goframework.io's `tools/capped.sh`, under `env -i ... GOPROXY=off
+  GOMEMLIMIT=2GiB GOFLAGS=-p=4 DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent`
+  (GOOS inside the env -i for vet on windows, darwin, freebsd). Never run
+  `bin/pbxd` or a UI binary on the host unless the owner asks: daemons run
+  inside go tests, in temporary folders. The live-run recipe below is for
+  when the owner asks for one.
 
 Running pbxd for a live check, in folders of its own (not the owner's
 real ones):
@@ -149,7 +157,58 @@ Not checked live: voicemail e-mail against a real SMTP server; pressing
 7 to delete during *97 (siptest phones send no digits); calls in from a
 real provider.
 
-## The web UI as its own program (R30, R38; 2026-11-10, uncommitted)
+## Round of 2026-11-11: R13, R32, R19, R33/R34 (all committed)
+
+- **R13, the newest-state channel (9525c54).** pbxd keeps app-spec's
+  states for the UIs in place of `pbx.changed` then fetching again:
+  `pbxapi.TenantsState`, `UsersState`, `ObjectsState`,
+  `RegistrationsState`, `VoicemailState`, `CallsState`, each a
+  `pbxapi.Versions` (tenant ID → version, "" the install's; versions
+  start at pbxd's start time in microseconds). Each value is the
+  client's own (`Client.SetState`, internal/service/states.go): set in
+  `Service.Connected` (pbxd's ClientsConfig.Connected, so the snapshot
+  holds it) and at each change the client may see (the rule pbx.changed
+  had, `seen`), under one lock. A user's UsersState follows their own
+  account alone. internal/link's `Changed(state, tenants)` (client.OnState
+  for each state); the TUI and GUI refresh the page shown once per burst;
+  the page takes `states: api.configStates(...)` (stub `-states
+  Config=States`). `pbx.changed` is still published, deprecated, to
+  clients that take it: no renderer does. Dropping it is a pbxapi 1.0
+  decision for the owner.
+- **R32 (dff08e3).** The UIs' tokens.json through vfs-source-disk's
+  `WriteFile` (atomic, synced, `vfs.Mode(0o600)`), its folder 0700.
+- **R19 (d1bf703, c681aa2, 4aaa6fc, e8552f1).**
+  - Fork.Hunt: each extension's phones hunted by their bindings' q (an
+    INVITE to the address of record, the ring time shared among q
+    groups); phones without q ring together as before; no 3xx followed
+    (it would bypass the outbound routes).
+  - Session.Stats: each leg's audio quality (`media.Quality`) kept as a
+    "media" step of the call record once a bridge is over.
+  - Translator.Rebase: a leg whose far end moves (a re-INVITE with a new
+    remote address) has its relay rebased, so the other side hears one
+    stream.
+  - ICE: a trunk's `"ice": true` (pbxapi.Trunk.ICE) runs a full agent on
+    its legs (internal/media/ice.go: OfferICE controlling, AnswerICE
+    controlled), host candidates on the leg's address, or on the
+    interfaces carrying it when it is a NAT's; `media.Settings.ICEAddresses`
+    for tests. A far end answering without ICE gets plain RTP from the
+    default candidate's port (fallBack, a workaround, R76). No STUN/TURN
+    servers, no ICE restart, no trickle. **Unverified:** against a real
+    Asterisk, behind a NAT, or beyond loopback. DTLS/SRTP stay LAN-only
+    (the owner's rule): untouched.
+- **R33/R34 (52d7b4f).** No spelled GOFRAMEWORK_DESKTOP_UI_* names in
+  comms-pbx; its one workaround (the ICE fallback) is tagged `R76`.
+- Tests added: service TestStatesReachOnlyThoseWhoMaySeeThem; link
+  TestTokensAreKeptForTheirUserAlone, TestWhatMoved; sipserver
+  TestPhonesHuntedByQ, TestTrunkCallsWithICE (and the quality check in
+  TestCallAnswered); media TestQuality, TestMovedSourceRebased, TestICE,
+  TestICEFallsBack. Mutations caught: telling every client every state,
+  dropping the bindings' q, dropping Rebase, dropping the ICE fallback.
+- Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...`;
+  goframework's footprint check. No live run, no browser check (not
+  allowed on the host in this round).
+
+## The web UI as its own program (R30, R38; 2026-11-10, committed 10d7e5b, aea1e3d)
 
 - `wui/` → `pbx-wui` serves the page from `internal/wui`, on
   networking-http-server's helpers: `Hosts(LoopbackNames(listen) +
@@ -186,6 +245,10 @@ real provider.
 
 ## Next steps (proposed to the owner, not yet started)
 
+0. Adopt R76 when networking-ice keeps the default candidate as the path
+   to a peer without ICE: drop `fallBack`'s rebinding. Try the ICE trunk
+   against a real Asterisk (ice_support=yes) in a VM, when the owner
+   wants it.
 1. Softphones: the TUI's (milestone 6, audio through
    goframework's system-audio-* and audio-playback), the web UI's browser
    phone (milestone 7, networking-webrtc: ICE-lite, DTLS-SRTP, G.711),
