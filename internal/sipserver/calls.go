@@ -150,7 +150,7 @@ func (thisRef *Server) answerLeg(transaction *sip.ServerTransaction, tenantID st
 // run takes a call through the engine from its caller's leg.
 func (thisRef *Server) run(ctx context.Context, e *engine.Engine, caller *leg, call engine.Call, inbound bool) {
 	e.Dialer = &dialer{server: thisRef, caller: caller, domain: caller.domain}
-	e.Bridger = bridger{server: thisRef}
+	e.Bridger = bridger{server: thisRef, observer: e.Observer}
 	e.Voicemail = voicemail{server: thisRef, tenantID: call.TenantID}
 	if inbound {
 		e.Inbound(ctx, caller, call)
@@ -508,8 +508,12 @@ func (thisRef *hunt) each(timeout time.Duration) time.Duration {
 
 // bridger joins two SIP legs (transfer.go's bridge) until the call is
 // over: its context is the caller's, which a transfer outlives, so the
-// bridge follows the legs' dialogs alone.
-type bridger struct{ server *Server }
+// bridge follows the legs' dialogs alone. Once it is over, the call's
+// record (observer) keeps each leg's audio quality, from its RTP figures.
+type bridger struct {
+	server   *Server
+	observer engine.Observer
+}
 
 func (thisRef bridger) Bridge(_ context.Context, a, b engine.Channel) error {
 	x, ok1 := a.(*leg)
@@ -518,5 +522,12 @@ func (thisRef bridger) Bridge(_ context.Context, a, b engine.Channel) error {
 		return errors.New("sipserver: legs of another kind")
 	}
 	thisRef.server.bridge(x, y)
+	if thisRef.observer != nil {
+		for _, l := range []*leg{x, y} {
+			if l.media != nil {
+				thisRef.observer.Step(pbxapi.Object{ID: l.extensionID, Name: l.name}, "media", cmp.Or(l.number, "?")+" "+l.media.Quality())
+			}
+		}
+	}
 	return nil
 }

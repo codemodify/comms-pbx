@@ -6,12 +6,14 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/codemodify/comms-pbx/pbxapi"
 	spec "goframework.io/codecs-audio-spec"
 	wav "goframework.io/codecs-container-wav"
+	rtp "goframework.io/networking-rtp"
 	sdp "goframework.io/networking-sdp"
 )
 
@@ -100,6 +102,33 @@ func TestBridge(t *testing.T) {
 	}
 	if stats := aliceLeg.Stats(); stats.Received.Packets < 40 {
 		t.Fatalf("alice's leg received %+v", stats.Received)
+	}
+	// what a call's record keeps of it (R19's Session.Stats)
+	if quality := aliceLeg.Quality(); !strings.HasPrefix(quality, "PCMU: ") || !strings.Contains(quality, " packets received, 0 lost (0.0%), jitter ") {
+		t.Fatalf("alice's leg's quality: %q", quality)
+	}
+}
+
+// TestQuality: a leg's RTP figures in words, for a call's record.
+func TestQuality(t *testing.T) {
+	for _, c := range []struct {
+		codec string
+		stats rtp.Stats
+		want  string
+	}{
+		{"PCMU", rtp.Stats{}, "PCMU: no audio received; 0 sent"},
+		{"", rtp.Stats{Sent: rtp.Counts{Packets: 7}}, "no codec: no audio received; 7 sent"},
+		{"PCMA", rtp.Stats{
+			Received:  rtp.Reception{Packets: 990, Expected: 1000, Lost: 10, Jitter: 4200 * time.Microsecond},
+			Sent:      rtp.Counts{Packets: 1000},
+			Remote:    rtp.RemoteReport{Time: time.Now(), Lost: 3, Jitter: 2500 * time.Microsecond},
+			RoundTrip: 23400 * time.Microsecond,
+		}, "PCMA: 990 packets received, 10 lost (1.0%), jitter 4.2 ms; 1000 sent, the far end lost 3, jitter 2.5 ms; round trip 23.4 ms"},
+		{"PCMU", rtp.Stats{Received: rtp.Reception{Packets: 5, Expected: 4, Lost: -1}}, "PCMU: 5 packets received, 0 lost (0.0%), jitter 0.0 ms; 0 sent"},
+	} {
+		if got := Quality(c.codec, c.stats); got != c.want {
+			t.Errorf("Quality = %q\nwant      %q", got, c.want)
+		}
 	}
 }
 

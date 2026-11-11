@@ -213,7 +213,7 @@ func (thisRef *Server) transfer(l, by *leg, number string) {
 		return
 	}
 	e.Dialer = &dialer{server: thisRef, caller: l, domain: l.domain}
-	e.Bridger = bridger{server: thisRef}
+	e.Bridger = bridger{server: thisRef, observer: e.Observer}
 	e.Voicemail = voicemail{server: thisRef, tenantID: l.tenantID}
 	if thisRef.settings.Log != nil {
 		thisRef.settings.Log.Infof("%s transfers %s to %s", by.number, l.number, number)

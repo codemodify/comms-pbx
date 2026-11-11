@@ -44,7 +44,8 @@ func office() []pbxapi.Object {
 // each call ended.
 type calls struct {
 	ends chan string
-	mail chan *email.Message // the e-mail sent
+	mail  chan *email.Message // the e-mail sent
+	media chan string         // the legs' audio quality, kept once a bridge is over
 }
 
 func (thisRef *calls) Engine(_ context.Context, call *engine.Call, _ string) (*engine.Engine, error) {
@@ -53,7 +54,7 @@ func (thisRef *calls) Engine(_ context.Context, call *engine.Call, _ string) (*e
 		extension := g.ByID[call.Extension.ID]
 		call.Extension, call.From = &extension, extension.Number
 	}
-	return &engine.Engine{Graph: g, Clock: wallClock{}, Observer: &observer{ends: thisRef.ends}}, nil
+	return &engine.Engine{Graph: g, Clock: wallClock{}, Observer: &observer{ends: thisRef.ends, media: thisRef.media}}, nil
 }
 
 func (thisRef *calls) Mailbox(_ context.Context, _, extensionID string) (pbxapi.Object, error) {
@@ -70,10 +71,18 @@ func (wallClock) Now() time.Time { return time.Now() }
 
 type observer struct {
 	ends  chan string
+	media chan string
 	steps []string
 }
 
 func (thisRef *observer) Step(_ pbxapi.Object, kind, detail string) {
+	if kind == "media" { // after End, from the bridge
+		select {
+		case thisRef.media <- detail:
+		default:
+		}
+		return
+	}
 	thisRef.steps = append(thisRef.steps, detail)
 }
 func (thisRef *observer) End(how, detail string) {
@@ -83,7 +92,7 @@ func (*observer) Answered(*pbxapi.Object) {}
 func (*observer) Hangup()                 {}
 
 func newCallWorld(t *testing.T) (*world, *calls) {
-	c := &calls{ends: make(chan string, 8), mail: make(chan *email.Message, 4)}
+	c := &calls{ends: make(chan string, 8), mail: make(chan *email.Message, 4), media: make(chan string, 16)}
 	m := media.New(media.Settings{Address: netip.MustParseAddr("127.0.0.1"), First: 33000, Last: 33999})
 	w := newWorldWith(t, func(s *Settings) {
 		s.Calls, s.Media, s.Voicemail = c, m, t.TempDir()
@@ -184,6 +193,18 @@ func TestCallAnswered(t *testing.T) {
 	}
 	if end := c.end(t); !strings.HasPrefix(end, "answered: 202 \"Bob\" answers") {
 		t.Fatalf("the call: %s", end)
+	}
+	// once the bridge is over, each leg's audio quality (R19's
+	// Session.Stats) is kept: siptest's phones send no audio
+	for _, who := range []string{"201 PCMU: no audio received", "202 PCMU: no audio received"} {
+		select {
+		case quality := <-c.media:
+			if !strings.HasPrefix(quality, who) {
+				t.Fatalf("a leg's quality %q, want %q…", quality, who)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no quality kept for %s", who)
+		}
 	}
 }
 

@@ -285,8 +285,36 @@ func (thisRef *Leg) Codec() string {
 	return sdp.PCMU.Name
 }
 
-// Stats are the leg's RTP figures.
+// Stats are the leg's RTP figures (networking-rtp's Session.Stats, R19).
 func (thisRef *Leg) Stats() rtp.Stats { return thisRef.session.Stats() }
+
+// Quality is the leg's audio as a call's record keeps it: its codec, what
+// came and what was lost, the jitter, the round trip and what the far
+// end reported of what pbxd sent.
+func (thisRef *Leg) Quality() string { return Quality(thisRef.Codec(), thisRef.Stats()) }
+
+// Quality is s, of a leg agreeing codec, in words.
+func Quality(codec string, s rtp.Stats) string {
+	text := cmp.Or(codec, "no codec") + ": "
+	received := s.Received
+	if received.Packets == 0 {
+		text += "no audio received"
+	} else {
+		text += fmt.Sprintf("%d packets received", received.Packets)
+		if lost := max(received.Lost, 0); received.Expected > 0 {
+			text += fmt.Sprintf(", %d lost (%.1f%%)", lost, 100*float64(lost)/float64(received.Expected))
+		}
+		text += fmt.Sprintf(", jitter %.1f ms", float64(received.Jitter.Microseconds())/1000)
+	}
+	text += fmt.Sprintf("; %d sent", s.Sent.Packets)
+	if !s.Remote.Time.IsZero() {
+		text += fmt.Sprintf(", the far end lost %d, jitter %.1f ms", max(s.Remote.Lost, 0), float64(s.Remote.Jitter.Microseconds())/1000)
+	}
+	if s.RoundTrip > 0 {
+		text += fmt.Sprintf("; round trip %.1f ms", float64(s.RoundTrip.Microseconds())/1000)
+	}
+	return text
+}
 
 // read takes every packet: digits to the digits pressed, audio and digits
 // to the leg bridged, audio to a recording.
