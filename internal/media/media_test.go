@@ -2,7 +2,9 @@ package media
 
 import (
 	"context"
+	"encoding/binary"
 	"math"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -249,5 +251,104 @@ func TestHold(t *testing.T) {
 	stop()
 	if n := loud(t, recording); n < Rate/2 {
 		t.Fatalf("1.5 s of a looping half-second: %d loud samples", n)
+	}
+}
+
+// TestMovedSourceRebased: a phone that moves (a re-INVITE with a new
+// address) and starts its stream afresh under the same SSRC is relayed on
+// as one stream, the sequence going on by one with the marker set
+// (networking-rtp's Translator.Rebase, R19); without it the far end would
+// see the phone's jump.
+func TestMovedSourceRebased(t *testing.T) {
+	m := New(Settings{First: 35000, Last: 35999})
+	defer m.Close()
+	socket := func() *net.UDPConn {
+		conn, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.AddrPortFrom(loopback, 0)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	offerFrom := func(conn *net.UDPConn, previous *sdp.Session) *sdp.Session {
+		offer, err := sdp.Offer(sdp.Local{Address: loopback, Port: int(conn.LocalAddr().(*net.UDPAddr).AddrPort().Port()),
+			Audio: []sdp.Codec{sdp.PCMU}, Previous: previous})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return offer
+	}
+	phone, moved, far := socket(), socket(), socket()
+	first := offerFrom(phone, nil)
+	leg, _, err := m.Answer(first.AppendTo(nil), loopback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leg.Close()
+	farLeg, _, err := m.Answer(offerFrom(far, nil).AppendTo(nil), loopback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer farLeg.Close()
+	Relay(leg, farLeg)
+
+	to := netip.AddrPortFrom(loopback, leg.session.LocalAddr().Port())
+	send := func(from *net.UDPConn, sequence uint16, timestamp uint32) {
+		packet := make([]byte, 12+160)
+		packet[0], packet[1] = 0x80, 0 // version 2, PCMU
+		binary.BigEndian.PutUint16(packet[2:], sequence)
+		binary.BigEndian.PutUint32(packet[4:], timestamp)
+		binary.BigEndian.PutUint32(packet[8:], 0x1234abcd)
+		if _, err := from.WriteToUDPAddrPort(packet, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type heard struct {
+		sequence uint16
+		marker   bool
+	}
+	receive := func() heard {
+		buffer := make([]byte, 1500)
+		far.SetReadDeadline(time.Now().Add(2 * time.Second))
+		for {
+			n, err := far.Read(buffer)
+			if err != nil {
+				t.Fatalf("the far end heard nothing more: %v", err)
+			}
+			if n >= 12 && buffer[1]&0x7f < 72 { // RTP, not RTCP
+				return heard{binary.BigEndian.Uint16(buffer[2:]), buffer[1]&0x80 != 0}
+			}
+		}
+	}
+	var last heard
+	for i := range 6 {
+		send(phone, 100+uint16(i), 160*uint32(i))
+		time.Sleep(5 * time.Millisecond)
+	}
+	last = receive()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		far.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		buffer := make([]byte, 1500)
+		n, err := far.Read(buffer)
+		if err != nil {
+			break
+		}
+		if n >= 12 && buffer[1]&0x7f < 72 {
+			last = heard{binary.BigEndian.Uint16(buffer[2:]), buffer[1]&0x80 != 0}
+		}
+	}
+
+	// the phone moves, and starts again from another sequence and time
+	if _, err := leg.Reoffer(offerFrom(moved, first).AppendTo(nil)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 4 { // a jump this large is taken once the source goes on from it (RFC 3550 A.1)
+		send(moved, 40000+uint16(i), 9000000+160*uint32(i))
+		time.Sleep(5 * time.Millisecond)
+	}
+	if next := receive(); next.sequence != last.sequence+1 || !next.marker {
+		t.Fatalf("after the move the far end heard sequence %d (marker %v), after %d: want %d with the marker",
+			next.sequence, next.marker, last.sequence, last.sequence+1)
 	}
 }

@@ -251,6 +251,14 @@ func (thisRef *Leg) agree(local, remote *sdp.Session) error {
 	}
 	thisRef.session.SetRemote(stream.Remote, stream.RemoteRTCP)
 	thisRef.mutex.Lock()
+	if previous := thisRef.stream; previous != nil && previous.Remote != stream.Remote {
+		// the other side moved (a re-INVITE with a new address): what
+		// comes from it may start afresh under the same SSRC, so the
+		// leg it is relayed to continues its stream anew (R19)
+		if relay := thisRef.relay.Load(); relay != nil {
+			relay.Rebase()
+		}
+	}
 	thisRef.stream, thisRef.events, thisRef.sendEvents = stream, events, sendEvents
 	if held := !stream.Send; held != thisRef.held {
 		// sendonly or inactive from the other side, or c=0.0.0.0: on hold
