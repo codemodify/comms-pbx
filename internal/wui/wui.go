@@ -13,7 +13,10 @@
 // names). The page's Origin goes on to pbxd, which checks it again against
 // the origins it lists (pbxd.json's origins, and OriginsOf of its "wui"
 // object's listen and hosts: the same names). Clients coming through still
-// sign in, as at any of pbxd's network listeners.
+// sign in, as at any of pbxd's network listeners. pbxd is told each
+// browser's address (httpserver.Forward: the Forwarded header, whatever
+// the browser sent replaced), which it takes from pbx-wui alone, so that
+// it throttles sign-ins by address as well as by login (R47).
 package wui
 
 import (
@@ -91,15 +94,18 @@ func New(config Config) (handler http.Handler, err error) {
 // proxy passes the page's WebSocket on to pbxd with the page's Origin as
 // the browser sent it, so that pbxd's own check (its Origins) refuses what
 // Origins let through by mistake, 403, which comes back to the browser as
-// it is.
+// it is; and with the browser's address in Forwarded, browsers coming to
+// pbx-wui directly (none trusted in front of it).
 func proxy(target *url.URL, log func(string, ...any)) http.Handler {
 	upstream := *target
 	upstream.Scheme = map[string]string{"ws": "http", "wss": "https"}[target.Scheme]
+	forward := httpserver.Forward(httpserver.Proxies{})
 	return &httputil.ReverseProxy{
 		Rewrite: func(request *httputil.ProxyRequest) {
 			request.Out.URL.Scheme, request.Out.URL.Host, request.Out.URL.Path = upstream.Scheme, upstream.Host, upstream.Path
 			request.Out.URL.RawPath = ""
 			request.Out.Host = upstream.Host
+			forward(request.Out, request.In)
 		},
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {

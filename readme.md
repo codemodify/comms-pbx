@@ -177,7 +177,12 @@ default; `pbx-wui.json` in the same config folder changes them
 (421 to any other: a site whose name was pointed at the server) and
 passes on only its own page's WebSocket (403); pbxd checks the page's
 origin again, against `origins` and those of its `"wui"`'s `listen` and
-`hosts`, so the names go in both files. On a server: pbx-wui.json
+`hosts`, so the names go in both files. pbx-wui tells pbxd each browser's
+address (the Forwarded header), which pbxd takes from the loopback
+interface when `"wui"` is set, so sign-ins are throttled by address as
+well as by login; pbxd.json's `"proxies"` names others (pbx-wui on
+another machine, a proxy ending TLS in front of pbxd), `[]` none. On a
+server: pbx-wui.json
 `{"listen": ":443", "hosts": ["pbx.example.com"], "tls": {"certificate":
 "…", "key": "…"}}`, and the same `listen` and `hosts` in pbxd.json's
 `"wui"`. pbxd no longer serves the page: its `"web"` is refused, saying

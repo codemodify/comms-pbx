@@ -38,6 +38,7 @@ import (
 	"github.com/codemodify/comms-pbx/internal/store"
 	"github.com/codemodify/comms-pbx/pbxapi"
 	app "goframework.io/app-as-service-w-plugins"
+	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
 	email "goframework.io/codecs-text-email"
 	config "goframework.io/config-json"
@@ -78,6 +79,12 @@ type Config struct {
 	// page's origins, httpserver.OriginsOf of its listen and hosts (the
 	// rule pbx-wui keeps too), may connect.
 	WUI *WUI `json:"wui,omitempty"`
+	// Proxies are where pbx-wui, or a proxy ending TLS in front of pbxd,
+	// connects from: pbxd takes their word on each browser's address, for
+	// throttling sign-ins (clienthost's Proxies.Trusted: addresses, networks
+	// or "loopback"). By default "loopback" when wui is set, pbx-wui on this
+	// machine; none otherwise, or when it is [].
+	Proxies []string `json:"proxies,omitempty"`
 	// Web was where pbxd served the page itself; pbx-wui serves it now, and
 	// pbxd refuses to start with it, saying so.
 	Web *Web `json:"web,omitempty"`
@@ -229,6 +236,7 @@ func main() {
 				Listen:  config.Listen,
 				TLS:     config.TLS,
 				Origins: origins,
+				Proxies: clientProxies(&config),
 				// the Unix socket's clients are the machine's administrator
 				LocalSockets: true,
 				Admit:        pbx.Admit,
@@ -400,6 +408,16 @@ func clientOrigins(config *Config) (origins []string, err error) {
 		}
 	}()
 	return append(origins, httpserver.OriginsOf(config.WUI.Listen, config.WUI.Hosts...)...), nil
+}
+
+// clientProxies are the proxies whose word pbxd takes on where its clients
+// are: the configuration's, or, with a web UI, the loopback interface
+// pbx-wui on this machine connects from (R47).
+func clientProxies(config *Config) clienthost.Proxies {
+	if config.Proxies == nil && config.WUI != nil {
+		return clienthost.Proxies{Trusted: []string{clienthost.Loopback}}
+	}
+	return clienthost.Proxies{Trusted: config.Proxies}
 }
 
 // Places are pbxd's folders: the machine's service folders as root, the

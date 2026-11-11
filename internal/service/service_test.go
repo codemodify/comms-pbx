@@ -2,7 +2,10 @@ package service_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,8 +19,8 @@ import (
 	client "goframework.io/app-plugin/client"
 	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
-
-	_ "goframework.io/app-spec/protocol/transport/websocket"
+	wsnet "goframework.io/app-spec/protocol/transport/websocket"
+	ws "goframework.io/networking-websocket"
 )
 
 // pbx is a pbxd in the test: its store, its clients on a Unix socket and a
@@ -57,6 +60,8 @@ func start(t *testing.T) pbx {
 		Listen:       []string{socket, "ws://127.0.0.1:0/clients"},
 		LocalSockets: true,
 		Admit:        pbx.Admit,
+		// pbx-wui on this machine, as pbxd has it with a "wui" (R47)
+		Proxies: clienthost.Proxies{Trusted: []string{clienthost.Loopback}},
 	},
 		protocol.Implement[pbxapi.Auth](pbx.Auth(), pbxapi.Version),
 		protocol.Implement[pbxapi.System](pbx.System(), pbxapi.Version),
@@ -314,26 +319,99 @@ func TestSignInThrottled(t *testing.T) {
 	wantErr(t, "the right password after ten wrong ones", err, pbxapi.ErrTooManyTries)
 }
 
-// Through pbx-wui every browser comes from its loopback address: one
-// login's wrong passwords there do not lock out the others' (R47), while
-// that login stays throttled.
-func TestSignInsThroughTheWebUIAreThrottledByLogin(t *testing.T) {
+// Through pbx-wui each browser comes with its own address, which pbx-wui
+// tells pbxd and pbxd takes from it (R47): one browser's wrong passwords
+// lock out that login, from anywhere, and that browser's address, for any
+// login, but not another browser's sign-in.
+func TestSignInsThroughTheWebUIAreThrottledByAddressAndLogin(t *testing.T) {
 	ctx := context.Background()
 	pbx := start(t)
 	local := must(connect(t, pbx.socket, ""))
-	must(local.users.Create(ctx, pbxapi.UserInput{Username: "root", Role: pbxapi.RoleProvider, Password: password}))
-	must(local.users.Create(ctx, pbxapi.UserInput{Username: "ops", Role: pbxapi.RoleProvider, Password: password}))
-	attacker := must(connect(t, pbx.network, ""))
+	for _, username := range []string{"root", "ops", "dev"} {
+		must(local.users.Create(ctx, pbxapi.UserInput{Username: username, Role: pbxapi.RoleProvider, Password: password}))
+	}
+	attacker := browserAt(t, pbx.network, "198.51.100.66:4000")
 	for i := 0; i < 10; i++ {
-		_, err := attacker.auth.SignIn(ctx, pbxapi.SignInInput{Login: "root", Password: "wrong password!"})
+		_, err := attacker.SignIn(ctx, pbxapi.SignInInput{Login: "root", Password: "wrong password!"})
 		wantErr(t, "a wrong password", err, pbxapi.ErrBadCredentials)
 	}
-	_, err := attacker.auth.SignIn(ctx, pbxapi.SignInInput{Login: "root", Password: password})
+	_, err := attacker.SignIn(ctx, pbxapi.SignInInput{Login: "root", Password: password})
 	wantErr(t, "the right password after ten wrong ones", err, pbxapi.ErrTooManyTries)
-	another := must(connect(t, pbx.network, ""))
-	if _, err := another.auth.SignIn(ctx, pbxapi.SignInInput{Login: "ops", Password: password}); err != nil {
-		t.Errorf("another login from the same loopback address: %v", err)
+	another := browserAt(t, pbx.network, "[2001:db8::7]:4711")
+	if _, err := another.SignIn(ctx, pbxapi.SignInInput{Login: "ops", Password: password}); err != nil {
+		t.Errorf("another browser, another login: %v", err)
 	}
+	_, err = another.SignIn(ctx, pbxapi.SignInInput{Login: "root", Password: password})
+	wantErr(t, "the throttled login from another browser", err, pbxapi.ErrTooManyTries)
+	_, err = attacker.SignIn(ctx, pbxapi.SignInInput{Login: "dev", Password: password})
+	wantErr(t, "another login from the throttled browser's address", err, pbxapi.ErrTooManyTries)
+}
+
+// A client straight on the loopback interface, which no proxy speaks for,
+// is throttled by its address too, as any other: the interim that counted
+// loopback sign-ins by login alone is gone (R47).
+func TestSignInsOnTheLoopbackInterfaceAreThrottledByAddress(t *testing.T) {
+	ctx := context.Background()
+	pbx := start(t)
+	local := must(connect(t, pbx.socket, ""))
+	for _, username := range []string{"root", "dev"} {
+		must(local.users.Create(ctx, pbxapi.UserInput{Username: username, Role: pbxapi.RoleProvider, Password: password}))
+	}
+	anonymous := must(connect(t, pbx.network, ""))
+	for i := 0; i < 10; i++ {
+		_, err := anonymous.auth.SignIn(ctx, pbxapi.SignInInput{Login: "root", Password: "wrong password!"})
+		wantErr(t, "a wrong password", err, pbxapi.ErrBadCredentials)
+	}
+	another := must(connect(t, pbx.network, ""))
+	_, err := another.auth.SignIn(ctx, pbxapi.SignInInput{Login: "dev", Password: password})
+	wantErr(t, "another login from the same loopback address", err, pbxapi.ErrTooManyTries)
+}
+
+// browserAt connects to pbxd's network listener as pbx-wui passes on the
+// page of a browser at address: from the loopback interface, which pbxd
+// trusts, with the Forwarded header pbx-wui writes (httpserver.Forward).
+// It returns the connection's Auth.
+func browserAt(t *testing.T, network, address string) pbxapi.Auth {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := ws.Dial(ctx, network, ws.Subprotocols(wsnet.Subprotocol), ws.ReadLimit(0),
+		ws.Header(http.Header{"Forwarded": {`for="` + address + `";proto=https;host=pbx.example.com`}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := conn.NetConn()
+	if _, err := io.WriteString(connection, protocol.Magic); err != nil {
+		t.Fatal(err)
+	}
+	welcomed := make(chan struct{})
+	peer := protocol.NewPeer(connection, connection, protocol.Options{Role: protocol.PluginSide, Ready: true,
+		Control: func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+			if method == protocol.MethodHello {
+				defer close(welcomed)
+				return protocol.Welcome{Protocol: protocol.Version, Plugin: protocol.Info{Name: "web", Version: "test"}}, nil
+			}
+			return nil, nil
+		}})
+	t.Cleanup(func() { peer.Close() })
+	if err := peer.Control(ctx, protocol.MethodConnect, protocol.Connect{Name: "web"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-welcomed:
+	case <-ctx.Done():
+		t.Fatal("no hello")
+	}
+	return pbxapi.NewAuth(rawCaller{peer})
+}
+
+// rawCaller is a raw protocol connection as the stubs call it.
+type rawCaller struct{ *protocol.Peer }
+
+func (rawCaller) Use(string, string) {}
+
+func (thisRef rawCaller) Invoke(ctx context.Context, function string, in, out any) error {
+	return thisRef.Call(ctx, function, in, out)
 }
 
 func TestSignInsAtOnceAreThrottled(t *testing.T) {

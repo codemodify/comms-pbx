@@ -169,17 +169,20 @@ real provider.
 - The page connects to `/clients` beside it (wss:// on https), no longer
   to the URL config.json gave. Its token is kept under that URL, so a
   browser signed in before signs in once more.
-- **R47 (workaround, `internal/service/apis.go`, SignIn):** through
-  pbx-wui every browser reaches pbxd from pbx-wui's loopback address, so
-  sign-ins from a loopback address are throttled by login only (one
-  address key for all would let ten wrong passwords lock every browser
-  out). Drop it once clienthost takes a trusted proxy's forwarded address.
+- **R47 (adopted):** pbx-wui's proxy sets the Forwarded header for each
+  browser (networking-http-server's `Forward`, nobody trusted in front of
+  pbx-wui); pbxd's clients take it from the loopback interface when
+  `"wui"` is set (`clientProxies`; pbxd.json's `"proxies"` overrides, `[]`
+  for none), so `Client.Address` is the browser's and SignIn throttles by
+  address and by login again (the loopback-only interim is gone).
 - Tests: internal/wui's TestOnlyItsOwnPage, TestThePage,
   TestThePageHasNoInlineScript, TestNamesThatAreNot,
-  TestOnlyThePagesOriginReachesTheDaemon, TestTheDaemonChecksTheOriginToo;
-  daemon's TestTheOriginsAreTheWebUIs; service's
-  TestSignInsThroughTheWebUIAreThrottledByLogin. The headless-Chromium
-  live check was not run in this session.
+  TestOnlyThePagesOriginReachesTheDaemon, TestTheDaemonChecksTheOriginToo,
+  TestTheDaemonIsToldTheBrowsersAddress; daemon's
+  TestTheOriginsAreTheWebUIs, TestTheWebUIIsTrusted; service's
+  TestSignInsThroughTheWebUIAreThrottledByAddressAndLogin,
+  TestSignInsOnTheLoopbackInterfaceAreThrottledByAddress. The
+  headless-Chromium live check was not run in this session.
 
 ## Next steps (proposed to the owner, not yet started)
 

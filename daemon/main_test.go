@@ -37,3 +37,23 @@ func TestTheOriginsAreTheWebUIs(t *testing.T) {
 		}
 	}
 }
+
+// pbxd takes pbx-wui's word on where each browser is (R47): from the
+// loopback interface when there is a web UI, from the proxies configured
+// when they are, from no one without either or with none listed.
+func TestTheWebUIIsTrusted(t *testing.T) {
+	for _, test := range []struct {
+		config Config
+		want   []string
+	}{
+		{Config{WUI: &WUI{Listen: "127.0.0.1:7480"}}, []string{"loopback"}},
+		{Config{WUI: &WUI{Listen: ":443"}, Proxies: []string{"192.0.2.10"}}, []string{"192.0.2.10"}},
+		{Config{Proxies: []string{"loopback"}}, []string{"loopback"}},
+		{Config{WUI: &WUI{Listen: "127.0.0.1:7480"}, Proxies: []string{}}, []string{}},
+		{Config{}, nil},
+	} {
+		if got := clientProxies(&test.config).Trusted; !slices.Equal(got, test.want) {
+			t.Errorf("%+v: %q, want %q", test.config, got, test.want)
+		}
+	}
+}
