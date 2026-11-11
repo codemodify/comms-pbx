@@ -43,13 +43,22 @@ func office() []pbxapi.Object {
 // calls is the service's side for tests: the office's engine, and how
 // each call ended.
 type calls struct {
-	ends chan string
-	mail  chan *email.Message // the e-mail sent
-	media chan string         // the legs' audio quality, kept once a bridge is over
+	ends     chan string
+	mail     chan *email.Message // the e-mail sent
+	media    chan string         // the legs' audio quality, kept once a bridge is over
+	trunkICE bool                // the provider's trunk runs ICE
 }
 
 func (thisRef *calls) Engine(_ context.Context, call *engine.Call, _ string) (*engine.Engine, error) {
-	g := model.NewGraph(office())
+	objects := office()
+	for i := range objects {
+		if objects[i].Trunk != nil {
+			trunk := *objects[i].Trunk
+			trunk.ICE = thisRef.trunkICE
+			objects[i].Trunk = &trunk
+		}
+	}
+	g := model.NewGraph(objects)
 	if call.Extension != nil {
 		extension := g.ByID[call.Extension.ID]
 		call.Extension, call.From = &extension, extension.Number
@@ -93,7 +102,8 @@ func (*observer) Hangup()                 {}
 
 func newCallWorld(t *testing.T) (*world, *calls) {
 	c := &calls{ends: make(chan string, 8), mail: make(chan *email.Message, 4), media: make(chan string, 16)}
-	m := media.New(media.Settings{Address: netip.MustParseAddr("127.0.0.1"), First: 33000, Last: 33999})
+	m := media.New(media.Settings{Address: netip.MustParseAddr("127.0.0.1"), First: 33000, Last: 33999,
+		ICEAddresses: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}) // ICE gathers on loopback, its candidates carrying pbxd's address
 	w := newWorldWith(t, func(s *Settings) {
 		s.Calls, s.Media, s.Voicemail = c, m, t.TempDir()
 		s.MailFrom = email.Address{Name: "PBX", Address: "pbx@example.com"}
@@ -581,6 +591,39 @@ func TestTrunkCalls(t *testing.T) {
 	}
 	out.End(ctx)
 	if end := c.end(t); !strings.Contains(end, "out through trunk \"Provider\" as 12125550199") {
+		t.Fatalf("the call out: %s", end)
+	}
+}
+
+// TestTrunkCallsWithICE: a call out through a trunk that runs ICE is
+// offered with a full agent's credentials and candidates (carrying pbxd's
+// address), and a far end that answers without ICE still takes the call
+// (the leg falls back to plain RTP), R19.
+func TestTrunkCallsWithICE(t *testing.T) {
+	w, c := newCallWorld(t)
+	c.trunkICE = true
+	alice := registered(t, w, "192.0.2.10", "alice201")
+	provider := providerPhone(t, w)
+	waitTrunks(t, w.server, "t-acme", pbxapi.TrunkReady)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	invitation, err := alice.Call(ctx, "sip:92125550199@acme.pbx.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := incoming(t, provider)
+	offer := string(out.Invite().Request().Body)
+	for _, want := range []string{"a=ice-ufrag:", "a=ice-pwd:", "a=candidate:", " 192.0.2.1 ", "typ host", "c=IN IP4 192.0.2.1"} {
+		if !strings.Contains(offer, want) {
+			t.Fatalf("the trunk's offer lacks %q:\n%s", want, offer)
+		}
+	}
+	provider.Accept(out) // siptest's answer has no ICE
+	if _, response, err := invitation.Wait(ctx); err != nil {
+		t.Fatalf("the call out: %v, %v", response, err)
+	}
+	out.End(ctx)
+	if end := c.end(t); !strings.Contains(end, "out through trunk \"Provider\"") {
 		t.Fatalf("the call out: %s", end)
 	}
 }

@@ -403,6 +403,7 @@ export interface Trunk {
 	dtmf?: string;
 	numberFormat?: string;
 	countryCode?: string;
+	ice?: boolean;
 }
 
 export interface TrunkStatus {

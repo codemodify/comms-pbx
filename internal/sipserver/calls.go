@@ -37,7 +37,7 @@ type Calls interface {
 // either hangs up.
 func (thisRef *Server) call(transaction *sip.ServerTransaction, credential registrar.Credential) {
 	request := transaction.Request()
-	caller, ctx, done := thisRef.answerLeg(transaction, credential.TenantID)
+	caller, ctx, done := thisRef.answerLeg(transaction, credential.TenantID, false)
 	if caller == nil {
 		return
 	}
@@ -80,7 +80,7 @@ func (thisRef *Server) inbound(transaction *sip.ServerTransaction, t *trunk) {
 	did := e164(settings, to)
 	from, _ := request.Header.From()
 	number := e164(settings, from.URI.User)
-	caller, ctx, done := thisRef.answerLeg(transaction, t.object.TenantID)
+	caller, ctx, done := thisRef.answerLeg(transaction, t.object.TenantID, settings.ICE)
 	if caller == nil {
 		return
 	}
@@ -102,7 +102,7 @@ func (thisRef *Server) inbound(transaction *sip.ServerTransaction, t *trunk) {
 // answerLeg makes the leg of an INVITE received, its media answered (not
 // yet accepted: the engine answers), and a context that ends with its
 // dialog; nil when it was refused. done closes its media.
-func (thisRef *Server) answerLeg(transaction *sip.ServerTransaction, tenantID string) (*leg, context.Context, func()) {
+func (thisRef *Server) answerLeg(transaction *sip.ServerTransaction, tenantID string, withICE bool) (*leg, context.Context, func()) {
 	request := transaction.Request()
 	settings := thisRef.settings
 	if settings.Calls == nil || settings.Media == nil {
@@ -122,7 +122,11 @@ func (thisRef *Server) answerLeg(transaction *sip.ServerTransaction, tenantID st
 		return nil, nil, nil
 	}
 	caller.setDialog(d)
-	m, answer, err := settings.Media.Answer(request.Body, thisRef.mediaAddress(transaction.Flow()))
+	answerMedia := settings.Media.Answer
+	if withICE {
+		answerMedia = settings.Media.AnswerICE // a trunk's that runs ICE (R19)
+	}
+	m, answer, err := answerMedia(request.Body, thisRef.mediaAddress(transaction.Flow()))
 	if err != nil {
 		status := 500
 		if errors.Is(err, media.ErrNoCodec) {
@@ -370,7 +374,15 @@ func (thisRef *dialer) Ring(ctx context.Context, call engine.Call, targets []eng
 	}
 	callee := server.newLeg(thisRef.caller.tenantID)
 	callee.domain = thisRef.domain
-	m, offer, err := server.settings.Media.Offer(thisRef.caller.media.Address(), thisRef.caller.media)
+	offerMedia := server.settings.Media.Offer
+	for _, target := range outside {
+		if target.Trunk.Trunk.ICE {
+			// a trunk that runs ICE (R19): the phones rung beside it
+			// take the offer's default address, as phones without ICE do
+			offerMedia = server.settings.Media.OfferICE
+		}
+	}
+	m, offer, err := offerMedia(thisRef.caller.media.Address(), thisRef.caller.media)
 	if err != nil {
 		return nil, engine.ErrUnavailable
 	}

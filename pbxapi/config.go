@@ -241,6 +241,11 @@ type Trunk struct {
 	// national form ("1", "49").
 	NumberFormat string `json:"numberFormat,omitempty"`
 	CountryCode  string `json:"countryCode,omitempty"`
+	// ICE has pbxd's calls on the trunk run a full ICE agent (RFC 8445),
+	// for a far end that runs ICE and ignores a lite agent's (Asterisk
+	// with ice_support): host candidates on pbxd's media address, plain
+	// RTP to a far end that answers without ICE.
+	ICE bool `json:"ice,omitempty"`
 }
 
 // Trunk modes and number formats.

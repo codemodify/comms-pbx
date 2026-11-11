@@ -30,6 +30,7 @@ import (
 	"goframework.io/codecs-audio-g711"
 	spec "goframework.io/codecs-audio-spec"
 	wav "goframework.io/codecs-container-wav"
+	ice "goframework.io/networking-ice"
 	rtp "goframework.io/networking-rtp"
 	"goframework.io/networking-rtp/dtmf"
 	sdp "goframework.io/networking-sdp"
@@ -61,6 +62,10 @@ type Settings struct {
 	// default); without it, a held caller hears a short beep every ten
 	// seconds.
 	Hold string
+	// ICEAddresses are where a leg with ICE gathers its host candidates
+	// (ice.go): the leg's address by default, else, when that is not this
+	// machine's, every interface's, carrying it.
+	ICEAddresses []netip.Addr
 }
 
 // Media makes legs and paces what they play.
@@ -117,6 +122,9 @@ type Leg struct {
 	closed   chan struct{}
 	held     bool          // the other side put the leg on hold: it neither takes audio nor sends any worth hearing
 	holding  chan struct{} // told each change of held
+
+	agent    *ice.Agent // with ICE (ice.go): the full agent the session runs over; nil without
+	checking bool       // its checks started (at the first agreement, before the leg is shared)
 }
 
 func (thisRef *Media) newLeg(address netip.Addr) (*Leg, error) {
@@ -182,7 +190,7 @@ func (thisRef *Media) Offer(address netip.Addr, like *Leg) (*Leg, []byte, error)
 }
 
 func (thisRef *Leg) localSettings(prefer string) sdp.Local {
-	return sdp.Local{Address: thisRef.address, Port: int(thisRef.session.LocalAddr().Port()), Audio: codecs(prefer), PacketTime: 20 * time.Millisecond, Previous: thisRef.local}
+	return thisRef.withICE(sdp.Local{Address: thisRef.address, Port: thisRef.port(), Audio: codecs(prefer), PacketTime: 20 * time.Millisecond, Previous: thisRef.local})
 }
 
 // Answered takes the answer to the leg's offer.
@@ -245,6 +253,9 @@ func (thisRef *Leg) agree(local, remote *sdp.Session) error {
 	}
 	if audio == nil {
 		return ErrNoCodec
+	}
+	if err := thisRef.agreeICE(stream); err != nil {
+		return err
 	}
 	if err := thisRef.session.SetPayload(audio.Send, Rate, accepted); err != nil {
 		return err
