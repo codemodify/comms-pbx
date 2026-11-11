@@ -19,7 +19,7 @@ import (
 // range, RTP and RTCP as two components; the offerer controls. The leg's
 // RTP session runs over the agent's components, which carry nothing until
 // a pair is selected. A far end that answers without ICE is sent plain
-// RTP from the default candidate's ports (fallBack).
+// RTP from the default candidate's ports (fallBack, a workaround: R76).
 
 // gatherTime bounds a leg's gathering: host candidates only, so it is at
 // once in practice.
@@ -184,9 +184,9 @@ func (thisRef *Leg) agreeICE(stream *sdp.Stream) error {
 // far end sends (RFC 8445 5.2's default candidate). A port taken
 // meanwhile fails the leg.
 //
-// R19: networking-ice gives no way to keep the agent's default candidate
+// R76: networking-ice gives no way to keep the agent's default candidate
 // as the path to a peer without ICE; this leg rebinds its ports instead.
-func (thisRef *Leg) fallBack() error {
+func (thisRef *Leg) fallBack() error { // R76
 	candidate, ok := thisRef.agent.Default(1)
 	thisRef.agent.Close()
 	thisRef.session.Close()
