@@ -308,7 +308,8 @@ func StateOf(kind string) string {
 
 // ChangedEvent is published, with a Change, to every client that may read
 // the changed object and takes it. Deprecated: the UIs take the States
-// (R13); it stays for the API's other clients until pbxapi 1.0.
+// (R13); it stays for the API's other clients until pbxapi 1.0, where it
+// is removed (the owner, 2026-11-12).
 const ChangedEvent = "pbx.changed"
 
 // Change says what changed: Kind ("tenant", "user"), the object's ID, its

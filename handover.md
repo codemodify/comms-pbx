@@ -173,8 +173,8 @@ real provider.
   for each state); the TUI and GUI refresh the page shown once per burst;
   the page takes `states: api.configStates(...)` (stub `-states
   Config=States`). `pbx.changed` is still published, deprecated, to
-  clients that take it: no renderer does. Dropping it is a pbxapi 1.0
-  decision for the owner.
+  clients that take it: no renderer does. **The owner (2026-11-12): it is
+  removed at pbxapi 1.0.**
 - **R32 (dff08e3).** The UIs' tokens.json through vfs-source-disk's
   `WriteFile` (atomic, synced, `vfs.Mode(0o600)`), its folder 0700.
 - **R19 (d1bf703, c681aa2, 4aaa6fc, e8552f1).**
