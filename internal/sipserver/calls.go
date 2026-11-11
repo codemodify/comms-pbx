@@ -399,6 +399,13 @@ func (thisRef *dialer) Ring(ctx context.Context, call engine.Call, targets []eng
 			added++
 		}
 	}
+	// each extension's phones hunted as RFC 3261 16.6 has it: by their
+	// bindings' q, the highest first, those of equal q at once (all at
+	// once when no phone gave a q, as most do), the extension's ring time
+	// shared among its groups. No redirection is followed: a phone's 3xx
+	// would have pbxd call where it says, past the outbound routes.
+	hunts := map[string]*hunt{}
+	var order []*hunt
 	for _, phone := range phones {
 		flow, ok := server.stack.Flow(phone.binding.Flow)
 		if !ok {
@@ -408,12 +415,25 @@ func (thisRef *dialer) Ring(ctx context.Context, call engine.Call, targets []eng
 		if err != nil {
 			continue
 		}
-		invite := sip.NewRequest(sip.INVITE, uri)
-		invite.Header.Add("From", fmt.Sprintf("%q <sip:%s@%s>", thisRef.caller.name, thisRef.caller.number, thisRef.domain))
-		invite.Header.Add("To", fmt.Sprintf("<sip:%s@%s>", phone.extension.Number, thisRef.domain))
-		invite.Header.Add("Content-Type", "application/sdp")
-		invite.Body = offer
-		if _, err := fork.Add(ctx, invite, timeout, sip.Over(flow)); err == nil {
+		h := hunts[phone.extension.ID]
+		if h == nil {
+			aor, err := sip.ParseURI(fmt.Sprintf("sip:%s@%s", phone.extension.Number, thisRef.domain))
+			if err != nil {
+				continue
+			}
+			invite := sip.NewRequest(sip.INVITE, aor)
+			invite.Header.Add("From", fmt.Sprintf("%q <sip:%s@%s>", thisRef.caller.name, thisRef.caller.number, thisRef.domain))
+			invite.Header.Add("To", fmt.Sprintf("<sip:%s@%s>", phone.extension.Number, thisRef.domain))
+			invite.Header.Add("Content-Type", "application/sdp")
+			invite.Body = offer
+			h = &hunt{invite: invite}
+			hunts[phone.extension.ID] = h
+			order = append(order, h)
+		}
+		h.targets = append(h.targets, dialog.Target{URI: uri, Q: phone.binding.Q, Options: []sip.Option{sip.Over(flow)}})
+	}
+	for _, h := range order {
+		if err := fork.Hunt(ctx, h.invite, h.targets, h.each(timeout)); err == nil {
 			added++
 		}
 	}
@@ -464,6 +484,26 @@ func (thisRef *dialer) Ring(ctx context.Context, call engine.Call, targets []eng
 		return nil, engine.ErrUnavailable
 	}
 	return callee, nil
+}
+
+// hunt is one extension's phones to ring (dialog's Fork.Hunt, R19): the
+// INVITE to its address of record, a target for each binding.
+type hunt struct {
+	invite  *sip.Request
+	targets []dialog.Target
+}
+
+// each is how long each group of equal q rings, timeout shared among them.
+func (thisRef *hunt) each(timeout time.Duration) time.Duration {
+	groups := map[int]bool{}
+	for _, target := range thisRef.targets {
+		q := target.Q
+		if q < 0 || q > 1000 {
+			q = 1000 // none given: 1.0
+		}
+		groups[q] = true
+	}
+	return timeout / time.Duration(max(len(groups), 1))
 }
 
 // bridger joins two SIP legs (transfer.go's bridge) until the call is

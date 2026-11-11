@@ -245,6 +245,59 @@ func TestCallNotAnswered(t *testing.T) {
 	}
 }
 
+// TestPhonesHuntedByQ: an extension's phones ring by their bindings' q
+// (dialog's Fork.Hunt, R19): alice's desk phone (q=1.0) first and alone,
+// her second phone (q=0.5) once the first has declined, and it answers.
+func TestPhonesHuntedByQ(t *testing.T) {
+	w, c := newCallWorld(t)
+	phoneWithQ := func(address, q string) *siptest.Phone {
+		phone, err := siptest.NewPhone(w.network, address, siptest.PhoneSettings{
+			AOR: "sip:alice201@acme.pbx.example.com", Password: secret, Q: q,
+			Listen: []string{"udp://:5060"}, Proxy: "udp://" + pbxAddress + ":5060",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { phone.Stack.Close() })
+		if status := w.register(phone, time.Hour); status != 200 {
+			t.Fatalf("registering at q=%s: %d", q, status)
+		}
+		return phone
+	}
+	desk := phoneWithQ("192.0.2.10", "1.0")
+	second := phoneWithQ("192.0.2.20", "0.5")
+	bob := registered(t, w, "192.0.2.11", "bob202")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	invitation, err := bob.Call(ctx, "sip:201@acme.pbx.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ringing := incoming(t, desk)
+	select {
+	case <-second.Incoming():
+		t.Fatal("the q=0.5 phone rings with the q=1.0 one")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := ringing.Reject(480, ""); err != nil {
+		t.Fatal(err)
+	}
+	answering := incoming(t, second)
+	if err := second.Accept(answering); err != nil {
+		t.Fatal(err)
+	}
+	call, response, err := invitation.Wait(ctx)
+	if err != nil {
+		t.Fatalf("bob's call: %v, %v", response, err)
+	}
+	if err := call.End(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if end := c.end(t); !strings.HasPrefix(end, "answered: 201 \"Alice\" answers") {
+		t.Fatalf("the call: %s", end)
+	}
+}
+
 func TestVoicemail(t *testing.T) {
 	w, c := newCallWorld(t)
 	alice := registered(t, w, "192.0.2.10", "alice201")
