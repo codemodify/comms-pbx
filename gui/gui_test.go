@@ -82,7 +82,11 @@ func pbxd(t *testing.T) string {
 // open shows pbx-gui offscreen, connected to address as its runs would.
 func open(t *testing.T, address string) (*ui.Application, *gui) {
 	t.Helper()
-	t.Setenv("XDG_STATE_HOME", t.TempDir()) // tokens kept apart from the user's
+	// tokens kept apart from the user's: a home of the test's own (UserPlaces
+	// keeps them in ~/.data/comms-pbx; the XDG variables move nothing)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	application := ui.New(ui.Options{Headless: true, Scale: 1, DisableLookWatch: true})
 	window, err := application.NewWindow(platform.WindowOptions{Title: "comms-pbx", Width: 1200, Height: 760, Headless: true})
 	if err != nil {

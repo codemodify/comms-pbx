@@ -15,8 +15,11 @@ import (
 // atomically through vfs-source-disk (R32), readable by its user alone,
 // in a folder only they enter; Token reads it back, "" forgets it.
 func TestTokensAreKeptForTheirUserAlone(t *testing.T) {
-	state := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", state)
+	// a home of the test's own: UserPlaces keeps State in ~/.data
+	// (goframework vfs-source-disk 8ca9fc0), the XDG variables move nothing
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	if Token("ws://127.0.0.1:7444/clients") != "" {
 		t.Fatal("a token before any was saved")
 	}
@@ -29,7 +32,7 @@ func TestTokensAreKeptForTheirUserAlone(t *testing.T) {
 	if got := Token("ws://127.0.0.1:7444/clients"); got != "first" {
 		t.Fatalf("the token kept: %q", got)
 	}
-	path := filepath.Join(state, "comms-pbx", "tokens.json")
+	path := filepath.Join(home, ".data", "comms-pbx", "tokens.json")
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)

@@ -302,8 +302,13 @@ goframework's UserPlaces (vfs-source-disk 8ca9fc0) keeps a user's pbxd
 in ~/.config/comms-pbx and ~/.data/comms-pbx (pbx.db, prompts/,
 voicemail/, mail/, tokens.json) on every system; the runtime folder is
 unchanged, the service's folders (ServicePlaces) too. The readme and the
-live-check recipe above follow (HOME, not the XDG variables). **Not done
-(docs only this round):** internal/link/link_test.go and gui/gui_test.go
-isolate the tokens file with XDG_STATE_HOME, which UserPlaces no longer
-reads: they must set HOME (and USERPROFILE) to a temporary folder before
-they are run again, or they write ~/.data/comms-pbx/tokens.json.
+live-check recipe above follow (HOME, not the XDG variables).
+**Done 2026-11-13 (suite item 6d):** internal/link/link_test.go and
+gui/gui_test.go isolate the tokens file by a temporary HOME (and
+USERPROFILE), no longer by XDG_STATE_HOME, which UserPlaces stopped
+reading; TestTokensAreKeptForTheirUserAlone looks for
+<home>/.data/comms-pbx/tokens.json. Checked by reading every path they
+write (tokens.json through UserPlaces, pbxd's database and socket in
+os.MkdirTemp, desktop-ui's headless window) before running them;
+`go test -race ./internal/link ./gui` passes, vet on linux, windows,
+darwin, freebsd.
