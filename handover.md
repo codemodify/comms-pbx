@@ -78,14 +78,15 @@ Running pbxd for a live check, in folders of its own (not the owner's
 real ones):
 
 ```sh
-R=/tmp/pbxtest; mkdir -p $R/config/comms-pbx $R/rt
-export XDG_CONFIG_HOME=$R/config XDG_DATA_HOME=$R/data XDG_STATE_HOME=$R/state XDG_CACHE_HOME=$R/cache XDG_RUNTIME_DIR=$R/rt
-cat > $R/config/comms-pbx/pbxd.json <<'EOF'
+R=/tmp/pbxtest; mkdir -p $R/home/.config/comms-pbx $R/rt
+# UserPlaces (since 2026-11-13) follows HOME alone: ~/.config/comms-pbx, ~/.data/comms-pbx
+export HOME=$R/home XDG_RUNTIME_DIR=$R/rt
+cat > $R/home/.config/comms-pbx/pbxd.json <<'EOF'
 {"listen": ["unix:///tmp/pbxtest/rt/comms-pbx/pbxd.sock", "ws://127.0.0.1:47444/clients"],
  "wui": {"listen": "127.0.0.1:47480"},
  "sip": {"listen": ["udp://127.0.0.1:45060", "tcp://127.0.0.1:45060"], "domain": "pbx.test"}}
 EOF
-cat > $R/config/comms-pbx/pbx-wui.json <<'EOF'
+cat > $R/home/.config/comms-pbx/pbx-wui.json <<'EOF'
 {"listen": "127.0.0.1:47480", "daemon": "ws://127.0.0.1:47444/clients"}
 EOF
 bin/pbxd &
@@ -295,3 +296,14 @@ Ask the owner before starting any of these; they say "go" to proceed.
 
 ## R93 adopted, 2026-11-12 (goframework app-spec fcff154, app-plugin 0d0a3ed)
 - pbxapi's nine stubs regenerated: each registers its interface's method table (protocol.RegisterMethods), checked by its *_stub_test.go; pbxd (stripped, linux/amd64) 20.65 -> 18.69 MB (-9.5%), no <ReflectMethod> in -dumpdep. After a change to pbxapi, `go generate ./pbxapi` as before.
+
+## the folders, 2026-11-13 (suite-handover 6c, the owner's decision)
+goframework's UserPlaces (vfs-source-disk 8ca9fc0) keeps a user's pbxd
+in ~/.config/comms-pbx and ~/.data/comms-pbx (pbx.db, prompts/,
+voicemail/, mail/, tokens.json) on every system; the runtime folder is
+unchanged, the service's folders (ServicePlaces) too. The readme and the
+live-check recipe above follow (HOME, not the XDG variables). **Not done
+(docs only this round):** internal/link/link_test.go and gui/gui_test.go
+isolate the tokens file with XDG_STATE_HOME, which UserPlaces no longer
+reads: they must set HOME (and USERPROFILE) to a temporary folder before
+they are run again, or they write ~/.data/comms-pbx/tokens.json.

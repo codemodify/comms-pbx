@@ -100,7 +100,8 @@ itself is assigned on the way.
 
 pbxd's Unix socket only lets in pbxd's own user and root, who act as the
 install's provider. For UIs on other machines, add a listener to
-`pbxd.json` in pbxd's config folder (`~/.config/comms-pbx/` for a user):
+`pbxd.json` in pbxd's config folder (`~/.config/comms-pbx/` for a user,
+on every system):
 
 ```json
 {
@@ -141,7 +142,7 @@ Voicemail's e-mail goes through a submission server:
 ```
 
 A prompt plays the WAV file its `file` names, relative to the data
-folder's `prompts/` (`~/.local/share/comms-pbx/prompts/` for a user):
+folder's `prompts/` (`~/.data/comms-pbx/prompts/` for a user):
 until one is given, a prompt is a second of silence (there is no
 text-to-speech).
 
