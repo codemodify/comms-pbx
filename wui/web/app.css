@@ -2,7 +2,7 @@
 	color-scheme: light dark;
 	--bg: #fbfbfc; --fg: #1d1f23; --muted: #6b7079; --line: #d9dce1; --panel: #fff;
 	--accent: #2459c7; --accent-fg: #fff; --danger: #b3261e; --warning: #8a5a00; --success: #1e7a3a; --select: #e7eefc;
-	font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+	font: 14px/1.45 "GoFramework UI", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
 	:root { --bg: #16181c; --fg: #e6e8eb; --muted: #9aa0a9; --line: #30343b; --panel: #1d2026;
@@ -24,7 +24,7 @@ button.primary { background: var(--accent); color: var(--accent-fg); border-colo
 button.danger { color: var(--danger); }
 button:disabled { opacity: .5; cursor: default; }
 input, select, textarea { border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: .3rem .5rem; }
-textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; width: 100%; min-height: 24rem; }
+textarea { font-family: "GoFramework Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; width: 100%; min-height: 24rem; }
 .muted { color: var(--muted); }
 .error { color: var(--danger); white-space: pre-wrap; }
 .split { display: grid; grid-template-columns: 14rem 1fr; gap: 1rem; align-items: start; }
@@ -39,7 +39,7 @@ th { font-weight: 600; color: var(--muted); font-size: .85rem; }
 tbody tr { cursor: default; }
 tbody tr.clickable { cursor: pointer; }
 tbody tr.clickable:hover { background: var(--select); }
-td.id { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
+td.id { font-family: "GoFramework Code", ui-monospace, monospace; font-size: 12px; color: var(--muted); }
 .sev-error { color: var(--danger); font-weight: 600; }
 .sev-warning { color: var(--warning); font-weight: 600; }
 form.fields { display: grid; grid-template-columns: max-content minmax(14rem, 30rem); gap: .5rem 1rem; align-items: center; }

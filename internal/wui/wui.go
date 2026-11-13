@@ -27,6 +27,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 
+	"goframework.io/graphics-fonts/webfonts"
 	httpserver "goframework.io/networking-http-server"
 )
 
@@ -87,6 +88,17 @@ func New(config Config) (handler http.Handler, err error) {
 	}
 	mux := httpserver.NewMux(httpserver.Hosts(names...), httpserver.SecurityHeaders(Policy), httpserver.Recover(nil))
 	mux.Handle("GET /", httpserver.Gzip(httpserver.Compression{})(page))
+	// the page's typefaces, GoFramework UI and Code (goframework's
+	// graphics-fonts/webfonts): each face's WOFF2 under /fonts/, and
+	// /fonts/fonts.css, their @font-face rules, which the page links
+	faces := webfonts.Default()
+	mux.Handle("GET /fonts/", http.StripPrefix("/fonts/", webfonts.Handler(faces)))
+	fontsCSS := []byte(webfonts.CSS("/fonts/", faces))
+	mux.HandleFunc("GET /fonts/fonts.css", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(fontsCSS)
+	})
 	mux.Handle("GET /clients", httpserver.Origins(httpserver.OriginsOf(config.Listen, config.Hosts...)...)(proxy(target, config.Log)))
 	return mux, nil
 }

@@ -312,3 +312,7 @@ write (tokens.json through UserPlaces, pbxd's database and socket in
 os.MkdirTemp, desktop-ui's headless window) before running them;
 `go test -race ./internal/link ./gui` passes, vet on linux, windows,
 darwin, freebsd.
+
+## 2026-11-13: goframework fonts (fonts.md 2.3), step A
+- **WUI fonts (step A):** the web UI serves goframework's graphics-fonts/webfonts under /fonts/ (internal/wui/wui.go): each face of `webfonts.Default()` (GoFrameworkUI-* and GoFrameworkCode-*, Regular, Italic, Bold, Bold Italic; font/woff2, cached a year) and `/fonts/fonts.css`, the `webfonts.CSS("/fonts/", faces)` @font-face rules (no-cache). The page links it (`<link rel="stylesheet" href="fonts/fonts.css">`) and names "GoFramework UI" first in its UI stacks and "GoFramework Code" first in its monospaced ones (wui/web/index.html and app.css; the copy under the embedded frontend folder is the same file, as build.sh copies it: no bundle rebuilt). The page's CSP is unchanged (its own origin's fonts and styles are allowed). Test: internal/wui TestThePagesFonts.
+- Checked: vet on linux, windows, darwin, freebsd (./...); `go test -race`, one package at a time, of every package the change reaches and the handover calls safe: all pass; no font-only failures.
