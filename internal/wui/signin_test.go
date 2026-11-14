@@ -165,10 +165,11 @@ func TestSignInOn(t *testing.T) {
 	}
 }
 
-// The real page: End session hidden in index.html until GET /sign-in says
-// sign-in is on, beside pbxd's own Sign out; the notice of a session
-// ended, hidden, naming `pbx-wui open`; the bundle asks /sign-in, POSTs
-// /logout, and its end of the session does nothing with sign-in off.
+// The real page: no button ending pbx-wui's session (the owner,
+// 2026-11-14, in either mode), pbxd's own Sign out as before; the notice
+// of a session ended, hidden, naming `pbx-wui open`; the bundle asks
+// /sign-in, never POSTs /logout, and its end of the session does nothing
+// with sign-in off.
 func TestThePagesSession(t *testing.T) {
 	index, err := fs.ReadFile(Files, "index.html")
 	if err != nil {
@@ -176,7 +177,6 @@ func TestThePagesSession(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<button type="button" id="signout" hidden>Sign out</button>`,
-		`<button type="button" id="sign-out" title="End this browser's session with pbx-wui" hidden>End session</button>`,
 		`<section class="card" id="session-ended" role="alert" hidden>`,
 		`<p>This page's session has ended. To open a new one, run <code>pbx-wui open</code> in a terminal.</p>`,
 	} {
@@ -188,9 +188,17 @@ func TestThePagesSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"/sign-in"`, `.on===!0`, `"/logout"`, `method:"POST"`, `keepalive:!0`, `"session-ended"`, `"opaqueredirect"`} {
+	for _, want := range []string{`"/sign-in"`, `.on===!0`, `"session-ended"`, `"opaqueredirect"`} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("app.js has no %s", want)
+		}
+	}
+	if strings.Contains(string(index), `id="sign-out"`) || strings.Contains(string(index), "End session") {
+		t.Error("index.html still has End session")
+	}
+	for _, gone := range []string{`"/logout"`, `"sign-out"`} {
+		if strings.Contains(string(script), gone) {
+			t.Errorf("app.js still has %s", gone)
 		}
 	}
 	if !endsOnlySignedIn.Match(script) {

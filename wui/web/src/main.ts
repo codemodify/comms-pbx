@@ -119,9 +119,10 @@ async function open(token: string): Promise<void> {
 // --- pbx-wui's session -------------------------------------------------------
 //
 // pbx-wui's own sign-in, the launch link, is off by default (GET /sign-in
-// says): then there is no session, no End session, and nothing ends the
-// page. With it on, the page's session (the link's cookie) ends at End
-// session, in another tab, when pbx-wui restarts or on expiry: each time
+// says): then there is no session, and nothing ends the page. With it on,
+// the page's session (the link's cookie) ends when pbx-wui restarts or on
+// expiry, idle or lifetime (the page has no button ending it, the owner
+// 2026-11-14): each time
 // the WebSocket is lost the page asks for itself again, and a 401 or 403
 // (or a redirect) means the session ended; the page then says so and
 // stops reconnecting. pbxd's own Sign out is another matter.
@@ -151,14 +152,13 @@ function sessionEnded(): void {
 	$("who").textContent = "";
 	$("tenant-box").hidden = true;
 	$("signout").hidden = true;
-	$("sign-out").hidden = true;
 	$("status").textContent = "";
 	$("session-ended").hidden = false;
 	document.title = "Session ended · comms-pbx";
 }
 
-// askSignIn asks pbx-wui whether its sign-in is on, and offers End session
-// if so; a 401 is a session already over.
+// askSignIn asks pbx-wui whether its sign-in is on, so that the page's end
+// is noticed only then; a 401 is a session already over.
 async function askSignIn(): Promise<void> {
 	try {
 		const answer = await fetch("/sign-in", { cache: "no-store", redirect: "manual", credentials: "same-origin" });
@@ -169,19 +169,10 @@ async function askSignIn(): Promise<void> {
 		}
 		if (!answer.ok) return;
 		signInOn = ((await answer.json()) as { on: boolean }).on === true;
-		if (!ended) $("sign-out").hidden = !signInOn;
 	} catch {
-		// pbx-wui itself is away: End session stays hidden
+		// pbx-wui itself is away: sign-in taken as off
 	}
 }
-
-// End session sends the logout (POST /logout, same origin, as pbx-wui's
-// origin check wants) and shows the notice on the click, not after the
-// answer; keepalive lets the request outlive the tab.
-$("sign-out").addEventListener("click", () => {
-	void fetch("/logout", { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "manual", keepalive: true }).catch(() => undefined);
-	sessionEnded();
-});
 
 function status(text: string): void {
 	$("status").textContent = text;

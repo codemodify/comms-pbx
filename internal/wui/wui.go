@@ -24,9 +24,11 @@
 // Config.SignIn every request needs a session as well: the person opens a
 // link carrying a launch token (Link; pbx-wui link), good once, for ten
 // minutes, which the browser exchanges for a session cookie (HttpOnly,
-// SameSite=Strict, Secure over TLS, named after the port); POST /logout
-// ends it, and the page's WebSocket with it. GET /sign-in tells the page
-// which ({"on": bool}), so that it offers End session only with one. It
+// SameSite=Strict, Secure over TLS, named after the port), ended by Idle
+// and Lifetime, and the page's WebSocket with it; POST /logout ends it too
+// (kept, unlinked: the page has no button for it, the owner 2026-11-14).
+// GET /sign-in tells the page which ({"on": bool}), so that it notices a
+// session's end only with one. It
 // keeps out every program and user of the machine (or, served to the
 // network, everyone) who was not given a link, before pbxd's own sign-in.
 package wui

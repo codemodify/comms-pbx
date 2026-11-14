@@ -14,7 +14,8 @@
 // --sign-in on the command line, the page is also for the person given
 // its link: a launch link, good once, for ten minutes, which the browser
 // exchanges for a session (goframework.io/networking-http-server's
-// Launch), with End session on the page. pbx-wui prints one at start when
+// Launch), ended after 12 hours unused or 7 days at most (no button ends
+// it, the owner 2026-11-14). pbx-wui prints one at start when
 // its output is a terminal; while it runs,
 //
 //	pbx-wui link   prints a new one (the page's address with sign-in off)

@@ -204,9 +204,9 @@ a new one and `bin/pbx-wui open` opens one (give them `--sign-in` too
 when the setting is not in the file; on a server, put one of `hosts` in
 place of 127.0.0.1). A link is good once, for ten minutes; the browser
 exchanges it for a session cookie (`pbx-wui-<port>`, HttpOnly,
-SameSite=Strict, Secure over TLS), which ends after 12 hours unused, 7
-days at most, or at the page's **End session** (shown only with sign-in
-on; pbxd's own **Sign out** is beside it, as before). The page then says
+SameSite=Strict, Secure over TLS), which ends after 12 hours unused or 7
+days at most (the page has no button ending it; pbxd's own **Sign out**
+is as before). The page then says
 "Session ended", naming `pbx-wui open`. The links are signed with
 `pbx-wui.key` in comms-pbx's runtime folder (only its user may read it).
 
