@@ -16,10 +16,15 @@
 	<label id="tenant-box" hidden>Tenant <select id="tenant"></select></label>
 	<span id="who"></span>
 	<button type="button" id="signout" hidden>Sign out</button>
+	<button type="button" id="sign-out" title="End this browser's session with pbx-wui" hidden>End session</button>
 </header>
 <main id="main">
 	<p class="muted">Connecting…</p>
 </main>
+<section class="card" id="session-ended" role="alert" hidden>
+	<h2>Session ended</h2>
+	<p>This page's session has ended. To open a new one, run <code>pbx-wui open</code> in a terminal.</p>
+</section>
 <footer><span id="status">connecting</span></footer>
 <div id="toasts" aria-live="polite"></div>
 <dialog id="dialog"><form method="dialog" id="dialog-form"><h2 id="dialog-title"></h2><div id="dialog-body"></div><p id="dialog-error" class="error"></p><menu id="dialog-buttons"></menu></form></dialog>

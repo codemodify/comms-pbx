@@ -64,9 +64,13 @@ async function open(token: string): Promise<void> {
 	connection?.close();
 	try {
 		connection = await connect({
-			url: clientsURL, name: "web", version: "0.1.0", token, reconnect: true,
+			url: clientsURL, name: "web", version: "0.1.0", token, reconnect: true, signal: stopConnecting.signal,
 			onConnected: () => status("connected"),
-			onDisconnected: () => status("connection lost, connecting again…"),
+			onDisconnected: () => {
+				if (ended) return;
+				status("connection lost, connecting again…");
+				void checkSession(); // pbx-wui's session ended, or pbxd away?
+			},
 			// pbxd's states (R13): what this client may see of each kind,
 			// a version for each tenant; the page shown is fetched again
 			// once for the states that move together
@@ -80,7 +84,9 @@ async function open(token: string): Promise<void> {
 			localStorage.removeItem(tokenKey()); // the token is no longer good
 			return open("");
 		}
+		if (ended) return;
 		show(h("p", { class: "error" }, "pbxd is not reachable at " + clientsURL + ": " + message(error)));
+		void checkSession();
 		return;
 	}
 	auth = api.newAuth(connection);
@@ -109,6 +115,73 @@ async function open(token: string): Promise<void> {
 	}
 	start();
 }
+
+// --- pbx-wui's session -------------------------------------------------------
+//
+// pbx-wui's own sign-in, the launch link, is off by default (GET /sign-in
+// says): then there is no session, no End session, and nothing ends the
+// page. With it on, the page's session (the link's cookie) ends at End
+// session, in another tab, when pbx-wui restarts or on expiry: each time
+// the WebSocket is lost the page asks for itself again, and a 401 or 403
+// (or a redirect) means the session ended; the page then says so and
+// stops reconnecting. pbxd's own Sign out is another matter.
+
+let signInOn = false;
+let ended = false;
+const stopConnecting = new AbortController();
+
+async function checkSession(): Promise<void> {
+	if (ended || !signInOn) return;
+	try {
+		const answer = await fetch("/", { cache: "no-store", redirect: "manual", credentials: "same-origin" });
+		if (answer.status === 401 || answer.status === 403 || answer.type === "opaqueredirect") sessionEnded();
+	} catch {
+		// pbx-wui itself is away: not known to have ended
+	}
+}
+
+function sessionEnded(): void {
+	if (ended || !signInOn) return;
+	ended = true;
+	stopConnecting.abort();
+	connection?.close();
+	$("main").replaceChildren();
+	$("main").hidden = true;
+	$("tabs").replaceChildren();
+	$("who").textContent = "";
+	$("tenant-box").hidden = true;
+	$("signout").hidden = true;
+	$("sign-out").hidden = true;
+	$("status").textContent = "";
+	$("session-ended").hidden = false;
+	document.title = "Session ended · comms-pbx";
+}
+
+// askSignIn asks pbx-wui whether its sign-in is on, and offers End session
+// if so; a 401 is a session already over.
+async function askSignIn(): Promise<void> {
+	try {
+		const answer = await fetch("/sign-in", { cache: "no-store", redirect: "manual", credentials: "same-origin" });
+		if (answer.status === 401 || answer.type === "opaqueredirect") {
+			signInOn = true;
+			sessionEnded();
+			return;
+		}
+		if (!answer.ok) return;
+		signInOn = ((await answer.json()) as { on: boolean }).on === true;
+		if (!ended) $("sign-out").hidden = !signInOn;
+	} catch {
+		// pbx-wui itself is away: End session stays hidden
+	}
+}
+
+// End session sends the logout (POST /logout, same origin, as pbx-wui's
+// origin check wants) and shows the notice on the click, not after the
+// answer; keepalive lets the request outlive the tab.
+$("sign-out").addEventListener("click", () => {
+	void fetch("/logout", { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "manual", keepalive: true }).catch(() => undefined);
+	sessionEnded();
+});
 
 function status(text: string): void {
 	$("status").textContent = text;
@@ -774,4 +847,5 @@ function mePage(): Page {
 	}
 }
 
+void askSignIn();
 boot();

@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 :root {
 	color-scheme: light dark;
 	--bg: #fbfbfc; --fg: #1d1f23; --muted: #6b7079; --line: #d9dce1; --panel: #fff;

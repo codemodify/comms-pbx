@@ -28,7 +28,8 @@ on the local [goframework.io](https://goframework.io).
 - The web UI, `pbx-wui`: the same pages as the terminal UI, in a
   browser (plain TypeScript on goframework's TypeScript client, its stubs
   generated from pbxapi; a strict Content-Security-Policy). pbx-wui serves
-  the page and passes its WebSocket on to pbxd.
+  the page and passes its WebSocket on to pbxd; its own launch-link
+  sign-in is off by default (`--sign-in` or `"signIn": true` turns it on).
 - The desktop UI, `pbx-gui`, on goframework's desktop-ui: the same pages
   in a window (Wayland, X11, Windows, macOS); `--headless` paints it into
   a PNG.
@@ -188,6 +189,26 @@ server: pbx-wui.json
 "…", "key": "…"}}`, and the same `listen` and `hosts` in pbxd.json's
 `"wui"`. pbxd no longer serves the page: its `"web"` is refused, saying
 what replaces it.
+
+pbx-wui's own sign-in, a launch link, is **off by default** (the owner,
+2026-11-14): whoever reaches the page gets pbxd's sign-in form, as the
+terminal and desktop UIs do, and `bin/pbx-wui open` opens
+`http://127.0.0.1:7480/` (`link` prints it). The checks above (its own
+names, its own page's connection) stay on either way. Turn it on where
+pbxd's sign-in form should not be reachable at all by the machine's other
+accounts, or by people on the network, without a link from you:
+`"signIn": true` in `pbx-wui.json` (`PBX_WUI_SIGNIN=true`), or
+`bin/pbx-wui --sign-in`. The page is then for the person given its link:
+pbx-wui prints one when started on a terminal, `bin/pbx-wui link` prints
+a new one and `bin/pbx-wui open` opens one (give them `--sign-in` too
+when the setting is not in the file; on a server, put one of `hosts` in
+place of 127.0.0.1). A link is good once, for ten minutes; the browser
+exchanges it for a session cookie (`pbx-wui-<port>`, HttpOnly,
+SameSite=Strict, Secure over TLS), which ends after 12 hours unused, 7
+days at most, or at the page's **End session** (shown only with sign-in
+on; pbxd's own **Sign out** is beside it, as before). The page then says
+"Session ended", naming `pbx-wui open`. The links are signed with
+`pbx-wui.key` in comms-pbx's runtime folder (only its user may read it).
 
 Or in a window: `bin/pbx-gui`, the same flags as the TUI. Or in a terminal: `bin/pbx-tui` (on pbxd's machine), `bin/pbx-tui --daemon
 wss://pbx.example.com:7444/clients` (elsewhere; it asks to sign in).
