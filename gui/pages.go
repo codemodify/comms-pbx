@@ -618,7 +618,7 @@ func newTenants(g *gui) page {
 		g.dialog("New tenant", form, action{title: "Cancel", role: widgets.RoleReject}, action{title: "Add", role: widgets.RoleAccept, run: g.later(func(ctx context.Context) error {
 			made, err := g.pbx.Tenants.Create(ctx, pbxapi.TenantInput{Slug: slug.Text, Name: name.Text})
 			if err == nil && g.tenant.ID == "" {
-				g.post(func() { g.tenant = made; g.showWho() })
+				g.post(func() { g.tenant = made })
 			}
 			return err
 		})})

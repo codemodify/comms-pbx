@@ -95,7 +95,7 @@ func open(t *testing.T, address string) (*ui.Application, *gui) {
 	t.Cleanup(window.Close)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	g := &gui{app: application, window: window, ctx: ctx, address: address, status: newStatus()}
+	g := newGUI(application, window, ctx, address, "")
 	g.setBody(nil)
 	go g.connect("")
 	return application, g

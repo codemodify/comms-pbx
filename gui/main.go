@@ -20,8 +20,11 @@ import (
 	"goframework.io/cliflags"
 	ui "goframework.io/desktop-ui"
 	_ "goframework.io/desktop-ui-platform-all"
+	_ "goframework.io/desktop-ui-themes-all" // every theme the person may pick (Settings › Appearance)
 	widgets "goframework.io/desktop-ui-widgets"
+	"goframework.io/desktop-ui/layout"
 	"goframework.io/desktop-ui/platform"
+	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
 	"goframework.io/terminal"
 )
@@ -71,13 +74,15 @@ func run(given *flags) error {
 	ctx, quit := context.WithCancel(context.Background())
 	defer quit()
 
-	application := ui.New(ui.Options{Headless: given.Headless, AppID: "net.codemodify.comms-pbx"})
-	window, err := application.NewWindow(platform.WindowOptions{Title: "comms-pbx", Width: 1200, Height: 760, MinWidth: 720, MinHeight: 480})
+	themePath := themeFile()
+	application := ui.New(ui.Options{Headless: given.Headless, AppID: "net.codemodify.comms-pbx", Theme: startTheme(themePath), WatchLook: true})
+	// the first window fits a 1366x768 screen with a border (the owner's
+	// rule for every suite app: 1200x700)
+	window, err := application.NewWindow(platform.WindowOptions{Title: "comms-pbx", Width: 1200, Height: 700, MinWidth: 720, MinHeight: 480})
 	if err != nil {
 		return err
 	}
-	g := &gui{app: application, window: window, ctx: ctx, address: address, status: newStatus()}
-	g.status.Set(0, "connecting to "+address)
+	g := newGUI(application, window, ctx, address, themePath)
 	g.setBody(nil)
 	go g.connect(link.Token(address))
 
@@ -107,7 +112,19 @@ type gui struct {
 	address    string
 	pbx        *link.PBX
 	me         pbxapi.Me
-	status     *widgets.StatusBar
+	themePath  string // where the window's own theme is kept (themeFile)
+
+	// the title bar (the window's caption: desktop-ui's own, merged):
+	// who is signed in at its start; the tenant shown (providers), Sign out
+	// (signed in) and Settings at its end, before the caption buttons
+	head          *widgets.HeaderBar
+	start, end    *widgets.FlexBox
+	settings      *widgets.IconButton
+	closeSettings func()
+	// a problem shows in a strip under the title bar while it lasts (no
+	// status bar: the owner's rule for every suite app)
+	problemBar  *widgets.Box
+	problemText *widgets.Label
 	generation atomic.Int64
 	refreshing atomic.Bool // a refresh for states that moved is on its way
 
@@ -141,17 +158,57 @@ func (thisRef *gui) toast(text string, kind widgets.ToastKind) {
 	widgets.ShowToast(thisRef.window.Content(), text, kind, 4*time.Second)
 }
 
-func newStatus() *widgets.StatusBar { return widgets.NewStatusBar("", "") }
+// newGUI is the window's chrome (the suite's rules, the owner
+// 2026-11-14/15): its title bar in the caption, merged, with no window
+// menu button; Settings at its end; the problem strip.
+func newGUI(application *ui.Application, window *ui.Window, ctx context.Context, address, themePath string) *gui {
+	g := &gui{app: application, window: window, ctx: ctx, address: address, themePath: themePath}
+	g.settings = widgets.NewIconButton(style.IconSettings, "Settings", g.openSettings)
+	g.settings.Tip = "Settings: the theme"
+	g.start = widgets.NewRow().WithGap(8).WithPadding(6, 0, 0, 0).WithAlign(layout.AlignCenter)
+	g.end = widgets.NewRow(g.settings).WithGap(4).WithAlign(layout.AlignCenter)
+	g.head = widgets.NewHeaderBar([]widget.Component{g.start}, nil, []widget.Component{g.end})
+	window.SetTitleBar(g.head)
+	window.SetCaptionStyle(style.CaptionMerged)
+	application.SetHideWindowMenu(true)
+	g.problemText = widgets.NewLabel("")
+	g.problemText.Tone = widgets.ToneWarning
+	g.problemText.Wrap = true
+	g.problemText.SetAccessibleName("Problem")
+	g.problemBar = widgets.NewBox(widgets.BackgroundSurfaceAlt, g.problemText).WithPadding(16, 7, 16, 7).WithRules(style.EdgeBottom)
+	g.problemBar.SetVisible(false)
+	return g
+}
 
-// setBody shows body over the status bar; nil says it is connecting.
+// problem shows text in the strip under the title bar, or hides the
+// strip for "".
+func (thisRef *gui) problem(text string) {
+	thisRef.problemText.SetText(text)
+	thisRef.problemBar.SetVisible(text != "")
+}
+
+// setBody shows body under the problem strip; nil says it is connecting.
 func (thisRef *gui) setBody(body widget.Component) {
 	if body == nil {
 		body = widgets.NewLabel("Connecting…")
 	}
-	root := widgets.NewColumn()
+	root := widgets.NewColumn(thisRef.problemBar).WithGap(0)
 	root.AddFlex(body, 1)
-	root.Add(thisRef.status)
 	thisRef.window.SetContent(root)
+}
+
+// setHead puts start at the title bar's start and the end's controls
+// before Settings.
+func (thisRef *gui) setHead(start []widget.Component, end []widget.Component) {
+	thisRef.start.ClearChildren()
+	for _, c := range start {
+		thisRef.start.Add(c)
+	}
+	thisRef.end.ClearChildren()
+	for _, c := range end {
+		thisRef.end.Add(c)
+	}
+	thisRef.end.Add(thisRef.settings)
 }
 
 func (thisRef *gui) connect(token string) {
@@ -173,9 +230,9 @@ func (thisRef *gui) connect(token string) {
 					return
 				}
 				if connected {
-					thisRef.status.Set(1, "connected")
+					thisRef.problem("")
 				} else {
-					thisRef.status.Set(1, "connection lost, connecting again…")
+					thisRef.problem("connection lost, connecting again…")
 				}
 			})
 		},
@@ -220,7 +277,6 @@ func (thisRef *gui) connect(token string) {
 }
 
 func (thisRef *gui) signIn() {
-	thisRef.status.Set(0, "sign in to "+thisRef.address)
 	login := widgets.NewTextField("", "alice@acme, or admin", nil)
 	password := widgets.NewSecretField("")
 	message := widgets.NewLabel("")
@@ -281,26 +337,16 @@ func (thisRef *gui) main() {
 	thisRef.tabs = widgets.NewTabView(tabs...)
 	thisRef.tabs.OnChange = func(int) { thisRef.refresh() }
 
-	header := widgets.NewRow(widgets.NewLabel(link.Who(thisRef.me)), widgets.NewSpacer()).WithGap(8).WithPad(6)
+	var end []widget.Component
 	if role == pbxapi.RoleProvider {
-		header.Add(thisRef.tenantPicker())
+		end = append(end, thisRef.tenantPicker())
 	}
 	if !thisRef.me.Local {
-		header.Add(widgets.NewButton("Sign out", thisRef.signOut))
+		end = append(end, widgets.NewButton("Sign out", thisRef.signOut))
 	}
-	body := widgets.NewColumn(header)
-	body.AddFlex(thisRef.tabs, 1)
-	thisRef.setBody(body)
-	thisRef.showWho()
+	thisRef.setHead([]widget.Component{widgets.NewLabel(link.Who(thisRef.me))}, end)
+	thisRef.setBody(thisRef.tabs)
 	thisRef.refresh()
-}
-
-func (thisRef *gui) showWho() {
-	text := link.Who(thisRef.me)
-	if thisRef.tenant.ID != "" {
-		text += " · tenant " + thisRef.tenant.Slug + " (" + thisRef.tenant.Name + ")"
-	}
-	thisRef.status.Set(0, text)
 }
 
 // tenantPicker chooses the tenant shown, for providers.
@@ -309,7 +355,6 @@ func (thisRef *gui) tenantPicker() widget.Component {
 	combo := widgets.NewComboBox(nil, -1, func(index int) {
 		if index >= 0 && index < len(tenants) {
 			thisRef.tenant = tenants[index]
-			thisRef.showWho()
 			thisRef.refresh()
 		}
 	})
