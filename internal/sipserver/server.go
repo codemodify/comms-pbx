@@ -305,17 +305,25 @@ func (thisRef *Server) isDevice(request *sip.Request) bool {
 }
 
 // authenticate checks a request's digest answer and its source, counting
-// every failure against the source; false when it was answered.
+// every failure against the source; false when it was answered. A wrong
+// answer is counted before its 401 leaves (digest's Check, not
+// Authenticate, which answers first): the source that hears its third
+// refusal is banned by then, and its next message is not read.
 func (thisRef *Server) authenticate(transaction *sip.ServerTransaction) (registrar.Credential, bool) {
 	request := transaction.Request()
 	source := transaction.Flow().Remote.Addr()
-	identity, err := thisRef.digest.Authenticate(transaction)
+	identity, refusal, err := thisRef.digest.Check(transaction.Context(), request)
 	if err != nil {
-		if !errors.Is(err, digest.ErrChallenged) {
-			_ = transaction.Reply(500, "")
-		} else if failure(err) {
-			thisRef.failed(source, fmt.Sprintf("SIP %s for %q: %v", request.Method, digestUser(request), reason(err)))
+		_ = transaction.Reply(500, "")
+		return registrar.Credential{}, false
+	}
+	if refusal != nil {
+		if failure(refusal.Reason) {
+			thisRef.failed(source, fmt.Sprintf("SIP %s for %q: %v", request.Method, digestUser(request), reason(refusal.Reason)))
 		}
+		response := transaction.NewResponse(refusal.Status, "")
+		refusal.Apply(response)
+		_ = transaction.Respond(response)
 		return registrar.Credential{}, false
 	}
 	tenantID, _ := thisRef.tenant(identity.Realm)
