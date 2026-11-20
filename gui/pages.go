@@ -281,7 +281,7 @@ func (thisRef *objectsPage) remove() {
 			}
 			return err
 		})
-	})
+	}, widgets.DefaultButton(widgets.ResultNo))
 }
 
 func (thisRef *objectsPage) usedBy() {
@@ -641,7 +641,7 @@ func newTenants(g *gui) page {
 						return
 					}
 					g.later(func(ctx context.Context) error { return g.pbx.Tenants.Delete(ctx, t.ID) })(done)
-				})
+				}, widgets.DefaultButton(widgets.ResultNo))
 			}},
 			action{title: "Cancel", role: widgets.RoleReject},
 			action{title: "Save", role: widgets.RoleAccept, run: g.later(func(ctx context.Context) error {

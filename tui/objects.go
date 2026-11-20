@@ -336,7 +336,7 @@ func (thisRef *objectsPage) remove() {
 			}
 			return err
 		})
-	})
+	}, widgets.DefaultButton(0))
 }
 
 func (thisRef *objectsPage) usedBy() {
