@@ -16,6 +16,7 @@
 	<label id="tenant-box" hidden>Tenant <select id="tenant"></select></label>
 	<span id="who"></span>
 	<button type="button" id="signout" hidden>Sign out</button>
+	<button type="button" id="settings" title="Settings: the theme" aria-label="Settings">⚙</button>
 </header>
 <main id="main">
 	<p class="muted">Connecting…</p>
@@ -28,5 +29,11 @@
 <div id="toasts" aria-live="polite"></div>
 <dialog id="dialog"><form method="dialog" id="dialog-form"><h2 id="dialog-title"></h2><div id="dialog-body"></div><p id="dialog-error" class="error"></p><menu id="dialog-buttons"></menu></form></dialog>
 <dialog id="confirm" class="confirm" aria-labelledby="confirm-title"><h2 id="confirm-title">Delete</h2><p id="confirm-text"></p><menu><button type="button" id="confirm-cancel">Cancel</button><button type="button" id="confirm-delete" class="danger">Delete</button></menu></dialog>
+<dialog id="settings-dialog" class="settings" aria-labelledby="settings-title"><h2 id="settings-title">comms-pbx settings</h2>
+<fieldset><legend>Appearance</legend>
+<p class="muted">A theme picked here is this page's alone, kept in this browser, and applies at once. Until one is picked, comms-pbx is light.</p>
+<label><input type="radio" name="theme" value="light" checked> Light</label>
+<label><input type="radio" name="theme" value="dark"> Dark</label></fieldset>
+<menu><button type="button" id="settings-close" class="primary">Close</button></menu></dialog>
 </body>
 </html>

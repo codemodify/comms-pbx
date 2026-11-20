@@ -220,6 +220,44 @@ $("signout").addEventListener("click", async () => {
 	await open("");
 });
 
+// The page's theme: Light by default, Dark when picked in Settings, kept
+// in this browser (the owner, 2026-11-18: Light and Dark only, pages light
+// by default; settings per browser).
+const themeKey = "comms-pbx-wui-theme";
+
+function readTheme(): string {
+	try {
+		return localStorage.getItem(themeKey) === "dark" ? "dark" : "light";
+	} catch {
+		return "light";
+	}
+}
+
+function useTheme(theme: string): void {
+	document.documentElement.dataset.theme = theme;
+	try {
+		localStorage.setItem(themeKey, theme);
+	} catch {
+		// kept for this page alone
+	}
+}
+
+document.documentElement.dataset.theme = readTheme();
+$("settings").addEventListener("click", () => {
+	const dialog = $<HTMLDialogElement>("settings-dialog");
+	for (const input of dialog.querySelectorAll<HTMLInputElement>("input[name=theme]")) {
+		input.checked = input.value === readTheme();
+	}
+	dialog.showModal();
+});
+$("settings-dialog").addEventListener("change", (event) => {
+	const input = event.target as HTMLInputElement;
+	if (input.name === "theme") {
+		useTheme(input.value);
+	}
+});
+$("settings-close").addEventListener("click", () => $<HTMLDialogElement>("settings-dialog").close());
+
 function fillTenants(all: api.Tenant[]): void {
 	const select = $<HTMLSelectElement>("tenant");
 	select.replaceChildren(...all.map((t) => h("option", { value: t.id, selected: t.id === tenant?.id }, t.slug + " · " + t.name)));

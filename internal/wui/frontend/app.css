@@ -1,14 +1,16 @@
 [hidden] { display: none !important; }
 :root {
-	color-scheme: light dark;
+	color-scheme: light;
 	--bg: #fbfbfc; --fg: #1d1f23; --muted: #6b7079; --line: #d9dce1; --panel: #fff;
 	--accent: #2459c7; --accent-fg: #fff; --danger: #b3261e; --warning: #8a5a00; --success: #1e7a3a; --select: #e7eefc;
 	font: 14px/1.45 "GoFramework UI", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-	:root { --bg: #16181c; --fg: #e6e8eb; --muted: #9aa0a9; --line: #30343b; --panel: #1d2026;
-		--accent: #7aa2f7; --accent-fg: #0f1115; --danger: #f2827a; --warning: #e0b04f; --success: #6cc788; --select: #233150; }
-}
+/* Light by default, Dark when picked in Settings, kept in this browser
+   (the owner, 2026-11-18: a page offers Light and Dark, light by default) */
+:root[data-theme="dark"] { color-scheme: dark; --bg: #16181c; --fg: #e6e8eb; --muted: #9aa0a9; --line: #30343b; --panel: #1d2026;
+	--accent: #7aa2f7; --accent-fg: #0f1115; --danger: #f2827a; --warning: #e0b04f; --success: #6cc788; --select: #233150; }
+dialog.settings { width: min(28rem, 92vw); }
+dialog.settings fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: .35rem; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
 header { display: flex; align-items: center; gap: 1rem; padding: .5rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
