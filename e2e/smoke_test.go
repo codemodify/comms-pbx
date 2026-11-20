@@ -89,9 +89,25 @@ func TestSmoke(t *testing.T) {
 		tui.In(t).WaitFor("the objects page", "the local administrator", "tenant acme", "Kinds", "Extensions", "Reception", "201")
 		tui.Save("objects")
 	})
-	step(t, "the terminal UI: Delete asks with Cancel focused; Enter keeps the extension; Delete deletes it (R211)", func(t *testing.T) {
+	step(t, "the terminal UI: no keys of its own (the owner, 2026-11-20: the GUI has none): F2, F5, Ctrl+O, n, Insert, Delete, u, Ctrl+P do nothing", func(t *testing.T) {
+		if strings.Contains(tui.Text(), "Command palette") || strings.Contains(tui.Text(), "F5 Refresh") {
+			t.Fatalf("a key-hints line:\n%s", tui.Text())
+		}
 		tui.In(t).Key("enter") // from the kinds into the objects, on the extension
-		tui.In(t).Key("delete")
+		before := tui.Text()
+		for _, key := range []string{"f2", "f5", "ctrl+o", "n", "insert", "delete", "u", "ctrl+p"} {
+			tui.In(t).Key(key)
+			time.Sleep(150 * time.Millisecond)
+			if now := tui.Text(); now != before {
+				t.Fatalf("%s did something:\n%s", key, now)
+			}
+		}
+	})
+	step(t, "the terminal UI: the Delete button asks with Cancel focused; Enter keeps the extension; Delete deletes it (R211)", func(t *testing.T) {
+		tui.In(t).WaitFor("the objects' buttons", "Used by", "Delete", "New")
+		// the keyboard's way to the button: Shift+Tab from the objects to
+		// New, again to Delete, Enter
+		tui.In(t).Key("shift+tab", "shift+tab", "enter")
 		tui.In(t).WaitFor("the question", `Delete extension "Reception"?`, "Cancel")
 		tui.Save("delete-asked")
 		cancel, del := buttons(t, tui)
@@ -106,7 +122,8 @@ func TestSmoke(t *testing.T) {
 		if listed := ctl(t, "", "objects", "list", "--tenant", "acme"); !strings.Contains(listed, "Reception") {
 			t.Fatalf("Enter deleted the extension in pbxd:\n%s", listed)
 		}
-		tui.In(t).Key("delete")
+		// the focus back on Delete, which asked: Enter asks again
+		tui.In(t).Key("enter")
 		tui.In(t).WaitFor("asked again", `Delete extension "Reception"?`)
 		again, _ := buttons(t, tui)
 		if again != cancel {

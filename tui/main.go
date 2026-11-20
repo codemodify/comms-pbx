@@ -5,8 +5,10 @@
 //	pbx-tui                                            pbxd on this machine, as its administrator
 //	pbx-tui --daemon wss://pbx.example.com:7444/clients  signs in, the token kept for next time
 //
-// Ctrl+P lists every command; F2 switches tenant (providers); Ctrl+Q quits,
-// and Alt+X, every suite TUI's quit (the owner, 2026-11-18).
+// Every action is a button where the thing is, as the window's are: no
+// keys of the terminal's own (the owner, 2026-11-20: the GUI has none);
+// Tab and Enter or Space reach them, and the mouse. Ctrl+Q and Alt+X, every
+// suite TUI's quit, quit (the owner, 2026-11-18).
 package main
 
 import (
@@ -72,17 +74,18 @@ func run(given *flags) error {
 	themePath := themeFile()
 	// Light until Dark is picked in Settings (the owner, 2026-11-18)
 	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-pbx", Theme: owntheme.Theme(owntheme.Read(themePath))})
-	widgets.AddCommandPalette(app)
 	terminalKeys(app)
 	t := &tui{app: app, ctx: ctx, address: address, status: widgets.NewStatusBar(), body: ui.Column(), themePath: themePath}
 	t.body.SetHeight(ui.Fill(1))
 	t.status.SetLeft("connecting to " + address)
 	t.body.Add(widgets.NewLabel("Connecting…"))
 	go t.connect(link.Token(address))
-	// Settings on the top line, at its end, as the window's title bar has it
-	settings := widgets.NewButton("Settings", t.openSettings)
-	top := ui.Row(ui.NewSpacer(), settings)
-	err := app.Run(ui.Column(top, t.body, t.status))
+	// the top line, as the window's title bar: Tenant (providers) and Sign
+	// out (signed in) once connected, Settings at its end
+	t.settings = widgets.NewButton("Settings", t.openSettings)
+	t.top = ui.Row(ui.NewSpacer(), t.settings)
+	t.top.SetGap(1)
+	err := app.Run(ui.Column(t.top, t.body, t.status))
 	if t.pbx != nil {
 		t.pbx.Close()
 	}
@@ -113,6 +116,8 @@ type tui struct {
 	refreshing bool         // a refresh for states that moved is on its way
 
 	themePath string // where the theme picked is kept (themeFile)
+	top       *ui.Flex       // the top line
+	settings  *widgets.Button // Settings, at the top line's end
 
 	tenant   pbxapi.Tenant // the tenant shown
 	tabs     *widgets.Tabs
@@ -267,15 +272,16 @@ func (thisRef *tui) main() {
 		thisRef.focusPage(index)
 	})
 
-	thisRef.app.AddCommand(ui.Command{Name: "pbx.refresh", Title: "Refresh", Keys: []string{"f5"}, Run: thisRef.refresh})
+	thisRef.top.Clear()
+	thisRef.top.Add(ui.NewSpacer())
 	if role == pbxapi.RoleProvider {
-		thisRef.app.AddCommand(ui.Command{Name: "tenant.switch", Title: "Tenant", Keys: []string{"f2"}, Run: thisRef.chooseTenant})
+		thisRef.top.Add(widgets.NewButton("Tenant", thisRef.chooseTenant))
 	}
 	if !thisRef.me.Local {
-		thisRef.app.AddCommand(ui.Command{Name: "session.signout", Title: "Sign out", Keys: []string{"ctrl+o"}, Run: thisRef.signOut})
+		thisRef.top.Add(widgets.NewButton("Sign out", thisRef.signOut))
 	}
-	hints := widgets.NewKeyHints()
-	thisRef.show(ui.Column(thisRef.tabs, hints))
+	thisRef.top.Add(thisRef.settings)
+	thisRef.show(thisRef.tabs)
 	thisRef.showWho()
 	thisRef.refresh()
 	thisRef.focusPage(0)
@@ -370,4 +376,19 @@ func (thisRef *tui) signOut() {
 		thisRef.app.Do(thisRef.app.Quit)
 		return err
 	})
+}
+
+// withButtons is a table under a line of buttons at its end, as the
+// window's toolbars over its tables: what the table's selection is acted
+// on with (the owner, 2026-11-20: every action a visible control).
+func withButtons(table ui.Widget, buttons ...*widgets.Button) ui.Widget {
+	line := ui.Row(ui.NewSpacer())
+	line.SetGap(1)
+	for _, button := range buttons {
+		line.Add(button)
+	}
+	column := ui.Column(line, table)
+	column.SetWidth(ui.Fill(1))
+	column.SetHeight(ui.Fill(1))
+	return column
 }

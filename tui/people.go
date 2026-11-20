@@ -49,10 +49,9 @@ func newUsers(t *tui) page {
 	p.table.SetHeight(ui.Fill(1))
 	p.table.SetBorder(true, "Users")
 	if t.me.Role == pbxapi.RoleProvider || t.me.Role == pbxapi.RoleAdmin {
-		p.table.AddCommand(ui.Command{Name: "user.new", Title: "New", Keys: []string{"n", "insert"}, Run: p.create})
-		p.table.AddCommand(ui.Command{Name: "user.password", Title: "Password", Keys: []string{"p"}, Run: p.password})
-		p.table.AddCommand(ui.Command{Name: "user.delete", Title: "Delete", Keys: []string{"delete"}, Run: p.remove})
 		p.table.OnActivate(func(int) { p.edit() })
+		return page{title: "Users", widget: withButtons(p.table, widgets.NewButton("Password", p.password), widgets.NewButton("Delete", p.remove),
+			widgets.NewButton("New", p.create)), refresh: p.refresh, focus: p.table}
 	}
 	return page{title: "Users", widget: p.table, refresh: p.refresh}
 }
@@ -203,11 +202,9 @@ func newTenants(t *tui) page {
 	})
 	p.table.SetHeight(ui.Fill(1))
 	p.table.SetBorder(true, "Tenants")
-	p.table.AddCommand(ui.Command{Name: "tenant.new", Title: "New", Keys: []string{"n", "insert"}, Run: p.create})
-	p.table.AddCommand(ui.Command{Name: "tenant.assign", Title: "Numbers", Keys: []string{"a"}, Run: p.assign})
-	p.table.AddCommand(ui.Command{Name: "tenant.delete", Title: "Delete", Keys: []string{"delete"}, Run: p.remove})
 	p.table.OnActivate(func(int) { p.edit() })
-	return page{title: "Tenants", widget: p.table, refresh: p.refresh}
+	return page{title: "Tenants", widget: withButtons(p.table, widgets.NewButton("Numbers", p.assign), widgets.NewButton("Delete", p.remove),
+		widgets.NewButton("New", p.create)), refresh: p.refresh, focus: p.table}
 }
 
 func (thisRef *tenantsPage) refresh() {

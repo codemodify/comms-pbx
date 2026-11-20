@@ -114,13 +114,13 @@ func newObjects(t *tui) page {
 	p.table.SetWidth(ui.Fill(1))
 	p.table.SetBorder(true, "Objects")
 	p.table.OnActivate(func(row int) { p.edit(p.shown[row]) })
+	// the window's buttons, over the objects (the owner, 2026-11-20: no
+	// keys of the terminal's own)
+	buttons := []*widgets.Button{widgets.NewButton("Used by", p.usedBy)}
 	if p.editing {
-		p.table.AddCommand(ui.Command{Name: "object.new", Title: "New", Keys: []string{"n", "insert"}, Run: p.create})
-		p.table.AddCommand(ui.Command{Name: "object.delete", Title: "Delete", Keys: []string{"delete"}, Run: p.remove})
-		p.kinds.AddCommand(ui.Command{Name: "object.new", Title: "New", Keys: []string{"n", "insert"}, Run: p.create})
+		buttons = append(buttons, widgets.NewButton("Delete", p.remove), widgets.NewButton("New", p.create))
 	}
-	p.table.AddCommand(ui.Command{Name: "object.usedby", Title: "Used by", Keys: []string{"u"}, Run: p.usedBy})
-	row := ui.Row(p.kinds, p.table)
+	row := ui.Row(p.kinds, withButtons(p.table, buttons...))
 	row.SetHeight(ui.Fill(1))
 	return page{title: "PBX", widget: row, refresh: p.refresh, focus: p.kinds}
 }

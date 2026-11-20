@@ -49,9 +49,8 @@ func newVoicemail(t *tui) page {
 	})
 	p.table.SetHeight(ui.Fill(1))
 	p.table.SetBorder(true, "Voicemail")
-	p.table.AddCommand(ui.Command{Name: "voicemail.heard", Title: "Heard", Keys: []string{"h"}, Run: p.heard})
-	p.table.AddCommand(ui.Command{Name: "voicemail.delete", Title: "Delete", Keys: []string{"delete"}, Run: p.remove})
-	return page{title: "Voicemail", widget: p.table, refresh: p.refresh, focus: p.table}
+	return page{title: "Voicemail", widget: withButtons(p.table, widgets.NewButton("Heard", p.heard), widgets.NewButton("Delete", p.remove)),
+		refresh: p.refresh, focus: p.table}
 }
 
 func (thisRef *voicemailPage) refresh() {
