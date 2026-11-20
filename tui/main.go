@@ -23,6 +23,7 @@ import (
 	"goframework.io/terminal"
 	ui "goframework.io/terminal-ui"
 	widgets "goframework.io/terminal-ui-widgets"
+	"goframework.io/terminal-ui-widgets/owntheme"
 )
 
 // Version is pbx-tui's.
@@ -68,15 +69,20 @@ func run(given *flags) error {
 	ctx, quit := context.WithCancel(context.Background())
 	defer quit()
 
-	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-pbx"})
+	themePath := themeFile()
+	// Light until Dark is picked in Settings (the owner, 2026-11-18)
+	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-pbx", Theme: owntheme.Theme(owntheme.Read(themePath))})
 	widgets.AddCommandPalette(app)
 	terminalKeys(app)
-	t := &tui{app: app, ctx: ctx, address: address, status: widgets.NewStatusBar(), body: ui.Column()}
+	t := &tui{app: app, ctx: ctx, address: address, status: widgets.NewStatusBar(), body: ui.Column(), themePath: themePath}
 	t.body.SetHeight(ui.Fill(1))
 	t.status.SetLeft("connecting to " + address)
 	t.body.Add(widgets.NewLabel("Connecting…"))
 	go t.connect(link.Token(address))
-	err := app.Run(ui.Column(t.body, t.status))
+	// Settings on the top line, at its end, as the window's title bar has it
+	settings := widgets.NewButton("Settings", t.openSettings)
+	top := ui.Row(ui.NewSpacer(), settings)
+	err := app.Run(ui.Column(top, t.body, t.status))
 	if t.pbx != nil {
 		t.pbx.Close()
 	}
@@ -105,6 +111,8 @@ type tui struct {
 
 	generation atomic.Int64 // of the connection being made or kept
 	refreshing bool         // a refresh for states that moved is on its way
+
+	themePath string // where the theme picked is kept (themeFile)
 
 	tenant   pbxapi.Tenant // the tenant shown
 	tabs     *widgets.Tabs

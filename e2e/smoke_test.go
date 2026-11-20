@@ -119,6 +119,27 @@ func TestSmoke(t *testing.T) {
 		}
 		tui.Save("deleted")
 	})
+	step(t, "the terminal UI: Settings on the top line picks Dark, kept; Light the default", func(t *testing.T) {
+		themeFile := filepath.Join(places.Config, "comms-pbx", "pbx-tui-theme.json")
+		if _, err := os.Stat(themeFile); err == nil {
+			t.Fatal("a theme kept before any was picked")
+		}
+		tui.In(t).Click("Settings")
+		tui.In(t).WaitFor("Settings › Appearance", "comms-pbx settings", "Appearance", "Light", "Dark")
+		tui.Save("settings")
+		tui.In(t).Click("Dark")
+		tui.In(t).WaitUntil("Dark kept", func(string) bool {
+			data, _ := os.ReadFile(themeFile)
+			return strings.Contains(string(data), `"dark"`)
+		})
+		tui.In(t).Click("Light")
+		tui.In(t).WaitUntil("Light kept", func(string) bool {
+			data, _ := os.ReadFile(themeFile)
+			return strings.Contains(string(data), `"light"`)
+		})
+		tui.In(t).Click("Close")
+		tui.In(t).WaitUntil("Settings closed", func(screen string) bool { return !strings.Contains(screen, "comms-pbx settings") })
+	})
 	step(t, "the terminal UI: Alt+X quits", func(t *testing.T) {
 		if code := tui.In(t).Quit("alt+x"); code != 0 {
 			t.Fatalf("exit code %d", code)
