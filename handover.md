@@ -1,4 +1,4 @@
-# Handover: comms-pbx (as of 2026-11-11: R76 adopted, nothing uncommitted)
+# Handover: comms-pbx (as of 2026-11-20: the gate covers all three UIs, nothing uncommitted)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it
@@ -334,6 +334,15 @@ darwin, freebsd.
 ## 2026-11-20: R211, R123, the first gate entry
 - **R211 (the owner, 2026-11-20: every destructive question defaults to No):** GUI's Delete of an object and of a tenant take `widgets.DefaultButton(widgets.ResultNo)`; the TUI's Delete of a user, a tenant, an object and a voicemail message `DefaultButton(0)` (Cancel) (4dd5e3d); the page's three deletes ask in its own `#confirm` with Cancel focused (`confirmDelete`, 4afc134), in place of window.confirm.
 - **R123 (af98ae1):** the page takes the API's values from pbxapi.ts (`stub -typescript -constants -values Kinds`): api.Kind*, Dest*, Role*… in place of string literals. Left by an earlier agent uncommitted on 2026-11-19, finished and committed.
-- **The pre-try gate (cd1a987):** `python3 ~/go/src/goframework.io/tools/pretry.py comms-pbx`: the race suite, the build, and in desk pbxd, pbxctl and pbx-wui (a tenant, an extension, a provider signing in on the page, the delete question's default, no console error). PASS 2026-11-20. **Next:** the GUI's and the TUI's steps (the suite's smokes have them).
+- **The pre-try gate (cd1a987):** `python3 ~/go/src/goframework.io/tools/pretry.py comms-pbx`: the race suite, the build, and in desk pbxd, pbxctl and pbx-wui (a tenant, an extension, a provider signing in on the page, the delete question's default, no console error). PASS 2026-11-20. The GUI's and the TUI's steps came later the same day (below).
 - pbx-wui answers /favicon.ico with 204 (the page has no icon).
-- Seen once under load in the gate's race suite: internal/sipserver TestRefusals "the guesser is not banned"; 5 of 5 alone. Watch it.
+- Seen once under load in the gate's race suite: internal/sipserver TestRefusals "the guesser is not banned"; 5 of 5 alone. Found and fixed later the same day (below).
+
+## 2026-11-20 (later): the gate's GUI and TUI, Alt+X, the TestRefusals race
+- **The gate (64283c4)** now runs, after the page's steps: pbx-gui and pbx-tui on pbxd's socket (`--daemon unix://…/pbxd.sock`, given since the gate gives a GUI the session's XDG_RUNTIME_DIR, not the home's), as the local administrator (no sign-in on the socket), each with an extension of its own from pbxctl (Front desk 202, Back office 203). GUI: listed, first window within 1366x768 frame included (1200x732), Delete asks with **No** focused (the GUI's words are Confirm's No/Yes, unchanged), Return keeps, Tab then Return (Yes) deletes; the focus is checked by pixels as Tab moves it from No to Yes (gui-button-*.png): the window's default look draws a dotted rectangle, no accent ring, so commander's coloured-pixel `ring_on` does not apply here. TUI (terminal resized to 1280x720: at its first 804x536 the names are cut): listed, Delete asks with Cancel the default, Enter keeps, Tab Enter deletes, Alt+X quits.
+- **e2e/smoke_test.go (new, TestSmoke):** the host part: pbxd, pbxctl, pbx-tui in a pseudo-terminal (Cancel and Delete drawn apart, Enter keeps, Tab Enter deletes, Alt+X quits), pbx-gui --headless. `go test ./e2e/` after every change.
+- **pbx-tui's keys (479ca5d):** Ctrl+Q and Alt+X quit (the header always said Ctrl+Q; only terminal-ui's Ctrl+C did); Ctrl+C, Ctrl+L, Ctrl+Z unbound (the owner, 2026-11-18).
+- **Scale:** PASS at 1x and at 1.75 (2026-11-20); smoke.json stays at 1x until the owner chooses.
+- **TestRefusals (00ca064):** a real race: digest's Authenticate answers the 401 first, and the server counted the failure after, so the guesser could hear its third 401 before the ban. The server now uses digest's Check, counts the failure, then answers. Old 7 failures in 1200 runs under load, new 0 in 1200; `-count=30` of the package beside a full `go test -race ./...`: ok.
+- **For the owner (seen in the GUI's pictures, not changed):** pbx-gui does not follow the suite's chrome rules yet: no Breeze light / own theme picker (it runs the framework's default look, where the dotted focus on the navy default No is hard to see), a status bar, the window's controls not in the title bar.
+
