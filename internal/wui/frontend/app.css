@@ -52,6 +52,7 @@ form.fields .actions { grid-column: 2; display: flex; gap: .5rem; }
 .card input { width: 100%; }
 .card button { margin-top: 1rem; width: 100%; }
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--fg); width: min(56rem, 92vw); padding: 1rem 1.25rem; }
+dialog.confirm { width: min(28rem, 92vw); }
 dialog::backdrop { background: rgb(0 0 0 / .35); }
 dialog h2 { margin-top: 0; font-size: 1.1rem; }
 dialog menu { display: flex; justify-content: flex-end; gap: .5rem; padding: 0; margin: .75rem 0 0; }

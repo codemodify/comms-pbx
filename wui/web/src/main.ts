@@ -333,6 +333,30 @@ function dialog(title: string, body: Node, buttons: DialogButton[]): void {
 	element.showModal();
 }
 
+// confirmDelete asks before a delete, over any dialog open: Cancel is the
+// default and has the focus (goframework R211, the owner 2026-11-20: every
+// destructive question defaults to No), so Enter keeps what is there.
+// true for Delete; Cancel, Escape and closing say no.
+function confirmDelete(text: string): Promise<boolean> {
+	const element = $<HTMLDialogElement>("confirm");
+	$("confirm-text").textContent = text;
+	return new Promise((resolve) => {
+		let answer = false;
+		const done = () => {
+			element.removeEventListener("close", done);
+			resolve(answer);
+		};
+		element.addEventListener("close", done);
+		$("confirm-cancel").onclick = () => element.close();
+		$("confirm-delete").onclick = () => {
+			answer = true;
+			element.close();
+		};
+		element.showModal();
+		$<HTMLButtonElement>("confirm-cancel").focus();
+	});
+}
+
 function fields(...rows: [string, HTMLElement][]): HTMLFormElement {
 	const form = h("form", { class: "fields" });
 	for (const [label, field] of rows) {
@@ -427,7 +451,7 @@ function objectsPage(): Page {
 		const buttons: DialogButton[] = [];
 		if (existing && editing) {
 			buttons.push({ label: "Delete", kind: "danger", run: async () => {
-				if (!confirm(`Delete ${existing.kind} "${existing.name}"?`)) return false;
+				if (!(await confirmDelete(`Delete ${existing.kind} "${existing.name}"?`))) return false;
 				try {
 					await config.Delete(existing.id!);
 				} catch (error) {
@@ -548,7 +572,7 @@ function usersPage(): Page {
 		const password = h("input", { type: "password", placeholder: "leave empty to keep it" });
 		dialog("User " + user.username, fields(["Name", name], ["E-mail", email], ["Role", role], ["Disabled", disabled], ["New password", password]), [
 			{ label: "Delete", kind: "danger", run: async () => {
-				if (!confirm("Delete user " + user.username + "?")) return false;
+				if (!(await confirmDelete("Delete user " + user.username + "?"))) return false;
 				await users.Delete(user.id);
 			} },
 			{ label: "Cancel" },
@@ -728,7 +752,7 @@ function voicemailPage(): Page {
 		await player.play().catch(() => {});
 	};
 	const remove = async (m: api.Message) => {
-		if (!confirm(`Delete the message from ${m.from} of ${new Date(m.at).toLocaleString()}?`)) return;
+		if (!(await confirmDelete(`Delete the message from ${m.from} of ${new Date(m.at).toLocaleString()}?`))) return;
 		await calls.DeleteMessage({ tenantId: tenant!.id, boxId: m.boxId, id: m.id });
 	};
 	const button = (label: string, run: () => Promise<void>) => h("button", { type: "button", click: (event: Event) => {
