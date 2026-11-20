@@ -82,6 +82,9 @@ func TestThePage(t *testing.T) {
 		handler.ServeHTTP(recorder, request)
 		return recorder
 	}
+	if got := get("127.0.0.1:7480", "/favicon.ico", "", false); got.Code != http.StatusNoContent {
+		t.Errorf("/favicon.ico: %d, want 204 (no icon, and no 404 in the console)", got.Code)
+	}
 	for path, kind := range map[string]string{"/": "text/html; charset=utf-8", "/app.js": "text/javascript; charset=utf-8", "/app.css": "text/css; charset=utf-8"} {
 		for _, gzip := range []bool{false, true} {
 			first := get("127.0.0.1:7480", path, "", gzip)

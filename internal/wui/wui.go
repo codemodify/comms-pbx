@@ -141,6 +141,9 @@ func New(config Config) (server *Server, err error) {
 	faces := webfonts.Default()
 	mux.Handle("GET /fonts/", http.StripPrefix("/fonts/", webfonts.Handler(faces)))
 	mux.Handle("GET /fonts/fonts.css", webfonts.Stylesheet("/fonts/", faces))
+	// the page has no icon of its own: a browser's ask for one gets an
+	// empty answer, not a 404 its console reports
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.Handle("GET /clients", origins(proxy(target, config.Log, config.SignIn)))
 	mux.HandleFunc("GET /sign-in", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

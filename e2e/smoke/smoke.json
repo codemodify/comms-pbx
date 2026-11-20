@@ -1,0 +1,12 @@
+{
+  "app": "comms-pbx",
+  "programs": [
+    {"name": "pbxd", "dir": ".", "package": "./daemon"},
+    {"name": "pbxctl", "dir": ".", "package": "./ctl"},
+    {"name": "pbx-wui", "dir": ".", "package": "./wui"}
+  ],
+  "tests": [
+    {"dir": ".", "go": "-race ./..."}
+  ],
+  "vm": {"timeout": 600, "screen": [1366, 768]}
+}
