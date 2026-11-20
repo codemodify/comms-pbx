@@ -243,7 +243,7 @@ def smoke(s):
         s.wait("the extension gone", lambda: node(gui, "Front desk", "cell") is None, timeout=15)
         s.check("Front desk" not in s.run("pbxctl", ["objects", "list", "--tenant", "acme"], home=home), "gone from pbxd")
         gui.shot("deleted")
-    with s.step("GUI: Settings › Appearance: Breeze light chosen by default; Adwaita picked, kept in pbx-gui's own file"):
+    with s.step("GUI: Settings › Appearance: Breeze light chosen by default, in view (R253); Adwaita picked, kept in pbx-gui's own file"):
         theme = home.folder / ".config" / "comms-pbx" / "pbx-gui-theme.json"
         s.check(not theme.exists(), "no theme file before a pick")
         gui.press("Settings")
@@ -252,6 +252,18 @@ def smoke(s):
                lambda: any(n["role"] == "table row" and n["name"].startswith("Breeze (Plasma 6),") and "selected" in n["states"] for n in gui.tree()),
                timeout=10, seen=lambda: [n["name"] for n in gui.tree() if "selected" in n["states"]])
         gui.dump("settings")
+
+        def chosen_in_view():
+            # R253: the chosen row inside the table's box, not scrolled out of sight
+            tree = gui.tree()
+            rows = [n for n in tree if n["role"] == "table row" and "selected" in n["states"]]
+            tables = [n for n in tree if n["role"] == "table" and n["box"][3] > 0]
+            if not rows or not tables:
+                return False
+            r = rows[0]["box"]
+            return any(t["box"][1] <= r[1] and r[1] + r[3] <= t["box"][1] + t["box"][3] and r[3] > 0 for t in tables)
+        s.wait("Breeze (the row chosen) in the list's view (R253)", chosen_in_view, timeout=5,
+               seen=lambda: [(n["role"], n["box"]) for n in gui.tree() if n["role"] == "table" or (n["role"] == "table row" and "selected" in n["states"])])
         gui.shot("settings", window="all")
         adwaita = [n for n in gui.tree() if n["role"] == "table row" and n["name"].startswith("Adwaita")]
         s.check(adwaita, "Adwaita in the list", [n["name"] for n in gui.tree() if n["role"] == "table row"][:40])
