@@ -147,6 +147,10 @@ def smoke(s):
         page.eval("[...document.querySelectorAll('#dialog-buttons button')].find(b => b.textContent === 'Delete').click(); true")
         page.wait("the question, Cancel focused", "document.querySelector('#confirm').open && document.activeElement?.id === 'confirm-cancel'")
         page.shot("delete-asked")
+        page.wait("Delete keeps its danger accent while Cancel is the default",
+                  "getComputedStyle(document.querySelector('#confirm-delete')).color === getComputedStyle(document.querySelector('#confirm-text')).color ? false : "
+                  "(() => { const probe = document.createElement('span'); probe.style.color = 'var(--danger)'; document.body.append(probe);"
+                  " const danger = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(document.querySelector('#confirm-delete')).color === danger; })()")
         page.key("Enter")
         page.wait("the question gone", "!document.querySelector('#confirm').open")
         page.wait("the editor still open, the extension kept", "document.querySelector('#dialog').open && [...document.querySelectorAll('td')].some(td => td.textContent === 'Reception')")
@@ -292,9 +296,19 @@ def smoke(s):
         s.wait("the objects page", lambda: all(w in tui.screen_text() for w in ("the local administrator", "Kinds", "Extensions", "Back office", "203")),
                timeout=20, seen=lambda: tui.screen_text()[:600])
         tui.shot("objects")
-    with s.step("TUI: Delete asks with Cancel the default; Enter keeps the extension; Delete deletes it (R211)"):
+    with s.step("TUI: no keys of its own (the owner, 2026-11-20: the GUI has none): no key hints; F2, F5, Ctrl+O, n, Insert, Delete, u, Ctrl+P do nothing"):
+        s.check("Command palette" not in tui.screen_text() and "F5 Refresh" not in tui.screen_text(), "no key-hints line", tui.screen_text()[-300:])
         tui.key("Return")  # from the kinds into the objects, on the extension
-        tui.key("Delete")
+        time.sleep(0.5)
+        before = tui.screen_text()
+        for key, mods in (("F2", ()), ("F5", ()), ("o", ("ctrl",)), ("n", ()), ("Insert", ()), ("Delete", ()), ("u", ()), ("p", ("ctrl",))):
+            tui.key(key, mods=list(mods))
+            time.sleep(0.4)
+            s.check(tui.screen_text() == before, f"{'+'.join(list(mods) + [key])} does nothing", tui.screen_text()[-600:])
+    with s.step("TUI: the Delete button asks with Cancel the default; Enter keeps the extension; Delete deletes it (R211)"):
+        tui.key("Tab", mods=["shift"])  # from the objects to New
+        tui.key("Tab", mods=["shift"])  # to Delete
+        tui.key("Return")
         s.wait("the question", lambda: 'Delete extension "Back office"?' in tui.screen_text() and "Cancel" in tui.screen_text(), timeout=10,
                seen=lambda: tui.screen_text()[-600:])
         tui.shot("delete-asked")
@@ -303,7 +317,7 @@ def smoke(s):
         time.sleep(1)
         s.check("Back office" in tui.screen_text(), "Enter answered Cancel: the extension still listed")
         s.check("Back office" in s.run("pbxctl", ["objects", "list", "--tenant", "acme"], home=home), "and still in pbxd")
-        tui.key("Delete")
+        tui.key("Return")  # the focus back on Delete, which asked
         s.wait("asked again", lambda: 'Delete extension "Back office"?' in tui.screen_text(), timeout=10)
         tui.key("Tab")  # from Cancel to Delete
         tui.key("Return")
