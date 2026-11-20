@@ -108,7 +108,7 @@ async function open(token: string): Promise<void> {
 		return;
 	}
 	tenant = me.tenant ?? undefined;
-	if (me.role === "provider") {
+	if (me.role === api.RoleProvider) {
 		const all = await tenants.List();
 		tenant = all?.[0];
 		fillTenants(all ?? []);
@@ -245,13 +245,13 @@ let pages: Page[] = [];
 let shown = 0;
 
 function start(): void {
-	const staff = ["provider", "admin", "operator"].includes(me.role);
+	const staff = [api.RoleProvider, api.RoleAdmin, api.RoleOperator].includes(me.role);
 	pages = [];
 	if (staff) pages.push(objectsPage(), checkPage(), tracePage(), usersPage());
 	if (staff || tenant) pages.push(callsPage(), voicemailPage(), phonesPage());
 	if (staff) pages.push(trunksPage());
-	if (me.role === "provider" || me.role === "admin") pages.push(auditPage());
-	if (me.role === "provider") pages.push(tenantsPage());
+	if (me.role === api.RoleProvider || me.role === api.RoleAdmin) pages.push(auditPage());
+	if (me.role === api.RoleProvider) pages.push(tenantsPage());
 	if (!me.local) pages.push(mePage());
 	$("signout").hidden = !!me.local;
 	$("tabs").replaceChildren(...pages.map((page, index) => h("button", { type: "button", role: "tab", "aria-selected": index === 0 ? "true" : "false", click: () => select(index) }, page.title)));
@@ -349,30 +349,30 @@ const kindTitles: Record<string, string> = {
 	schedule: "Schedules", announcement: "Announcements", voicemail: "Voicemail", prompt: "Prompts", httplookup: "HTTP lookups",
 	program: "Programs", trunk: "Trunks", did: "DIDs", inbound: "Inbound routes", outbound: "Outbound routes", cos: "Classes of service",
 };
-const kinds = Object.keys(kindTitles);
+const kinds = api.Kinds;
 
 const templates: Record<string, unknown> = {
-	extension: { kind: "extension", name: "", number: "", extension: { voicemailId: "" } },
-	device: { kind: "device", name: "", device: { extensionId: "", type: "phone", mac: "", location: "" } },
-	ringgroup: { kind: "ringgroup", name: "", number: "", ringgroup: { strategy: "all", members: [{ extensionId: "" }], onNoAnswer: { kind: "voicemail", id: "" } } },
-	ivr: { kind: "ivr", name: "", ivr: { greetingId: "", directDial: true, options: [{ digits: "1", destination: { kind: "extension", id: "" } }], onTimeout: { kind: "hangup" }, onInvalid: { kind: "hangup" } } },
-	timecondition: { kind: "timecondition", name: "", timecondition: { scheduleId: "", open: { kind: "ivr", id: "" }, closed: { kind: "voicemail", id: "" } } },
-	schedule: { kind: "schedule", name: "", schedule: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, weekly: [{ days: ["mon", "tue", "wed", "thu", "fri"], from: "09:00", to: "17:00" }], closed: [] } },
-	announcement: { kind: "announcement", name: "", announcement: { promptId: "", then: { kind: "hangup" } } },
-	voicemail: { kind: "voicemail", name: "", voicemail: { pin: "", email: "", attach: true } },
-	prompt: { kind: "prompt", name: "", prompt: { language: "en", text: "" } },
-	httplookup: { kind: "httplookup", name: "", httplookup: { url: "https://", results: [], default: { kind: "hangup" }, onError: { kind: "hangup" } } },
-	program: { kind: "program", name: "", program: { program: "", onReturn: { kind: "hangup" }, onError: { kind: "hangup" } } },
-	trunk: { kind: "trunk", name: "", trunk: { mode: "register", host: "", transport: "udp", username: "", secret: "", numberFormat: "e164" } },
-	did: { kind: "did", name: "", number: "+1", did: { trunkId: "" } },
-	inbound: { kind: "inbound", name: "", inbound: { didId: "", destination: { kind: "timecondition", id: "" } } },
-	outbound: { kind: "outbound", name: "", outbound: { order: 1, category: "national", trunkIds: [""], patterns: [{ prefix: "9", match: "NXXNXXXXXX", prepend: "+1" }] } },
-	cos: { kind: "cos", name: "", cos: { allowed: ["local", "national", "mobile"] } },
+	extension: { kind: api.KindExtension, name: "", number: "", extension: { voicemailId: "" } },
+	device: { kind: api.KindDevice, name: "", device: { extensionId: "", type: api.DevicePhone, mac: "", location: "" } },
+	ringgroup: { kind: api.KindRingGroup, name: "", number: "", ringgroup: { strategy: api.RingAll, members: [{ extensionId: "" }], onNoAnswer: { kind: api.KindVoicemail, id: "" } } },
+	ivr: { kind: api.KindIVR, name: "", ivr: { greetingId: "", directDial: true, options: [{ digits: "1", destination: { kind: api.KindExtension, id: "" } }], onTimeout: { kind: api.DestHangup }, onInvalid: { kind: api.DestHangup } } },
+	timecondition: { kind: api.KindTimeCondition, name: "", timecondition: { scheduleId: "", open: { kind: api.KindIVR, id: "" }, closed: { kind: api.KindVoicemail, id: "" } } },
+	schedule: { kind: api.KindSchedule, name: "", schedule: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, weekly: [{ days: ["mon", "tue", "wed", "thu", "fri"], from: "09:00", to: "17:00" }], closed: [] } },
+	announcement: { kind: api.KindAnnouncement, name: "", announcement: { promptId: "", then: { kind: api.DestHangup } } },
+	voicemail: { kind: api.KindVoicemail, name: "", voicemail: { pin: "", email: "", attach: true } },
+	prompt: { kind: api.KindPrompt, name: "", prompt: { language: "en", text: "" } },
+	httplookup: { kind: api.KindHTTPLookup, name: "", httplookup: { url: "https://", results: [], default: { kind: api.DestHangup }, onError: { kind: api.DestHangup } } },
+	program: { kind: api.KindProgram, name: "", program: { program: "", onReturn: { kind: api.DestHangup }, onError: { kind: api.DestHangup } } },
+	trunk: { kind: api.KindTrunk, name: "", trunk: { mode: api.TrunkRegister, host: "", transport: "udp", username: "", secret: "", numberFormat: api.NumberE164 } },
+	did: { kind: api.KindDID, name: "", number: "+1", did: { trunkId: "" } },
+	inbound: { kind: api.KindInbound, name: "", inbound: { didId: "", destination: { kind: api.KindTimeCondition, id: "" } } },
+	outbound: { kind: api.KindOutbound, name: "", outbound: { order: 1, category: api.CategoryNational, trunkIds: [""], patterns: [{ prefix: "9", match: "NXXNXXXXXX", prepend: "+1" }] } },
+	cos: { kind: api.KindClassOfServ, name: "", cos: { allowed: [api.CategoryLocal, api.CategoryNational, api.CategoryMobile] } },
 };
 
 function objectsPage(): Page {
-	const editing = me.role === "provider" || me.role === "admin";
-	let kind = "extension";
+	const editing = me.role === api.RoleProvider || me.role === api.RoleAdmin;
+	let kind = api.KindExtension;
 	let all: api.Object[] = [];
 	const side = h("div", { class: "kinds" });
 	const content = h("div");
@@ -383,25 +383,25 @@ function objectsPage(): Page {
 		return o ? (o.number ? o.number + " " : "") + o.name : id ?? "";
 	};
 	const destination = (d?: api.Destination) =>
-		!d?.kind ? "-" : d.kind === "hangup" ? "hang up" : d.kind === "external" ? "out to " + d.number : d.kind + " " + name(d.id);
+		!d?.kind ? "-" : d.kind === api.DestHangup ? "hang up" : d.kind === api.DestExternal ? "out to " + d.number : d.kind + " " + name(d.id);
 	const details = (o: api.Object): string => {
 		switch (o.kind) {
-			case "extension": return [o.extension?.dnd ? "DND" : "", o.extension?.forwardAlways ? "forwarded to " + o.extension.forwardAlways : "", o.extension?.voicemailId ? "voicemail " + name(o.extension.voicemailId) : ""].filter(Boolean).join(", ");
-			case "device": return `${o.device?.type} of ${name(o.device?.extensionId)}, user ${o.device?.username}`;
-			case "trunk": return `${o.trunk?.mode} ${o.trunk?.host}:${o.trunk?.port}/${o.trunk?.transport}`;
-			case "did": return "through " + name(o.did?.trunkId);
-			case "inbound": return (o.inbound?.didId ? name(o.inbound.didId) : "any DID") + " → " + destination(o.inbound?.destination);
-			case "outbound": return `${o.outbound?.order ?? 0}. ${o.outbound?.category}: ` + (o.outbound?.patterns ?? []).map((p) => (p.prefix ?? "") + "|" + p.match).join(" ");
-			case "cos": return (o.cos?.allowed ?? []).join(", ");
-			case "ringgroup": return `${o.ringgroup?.members?.length} members, ${o.ringgroup?.strategy}, then ${destination(o.ringgroup?.onNoAnswer)}`;
-			case "ivr": return `${o.ivr?.options?.length ?? 0} options, timeout → ${destination(o.ivr?.onTimeout)}`;
-			case "schedule": return `${o.schedule?.timeZone}, ${o.schedule?.weekly?.length} hours, ${o.schedule?.closed?.length ?? 0} closed`;
-			case "timecondition": return "open → " + destination(o.timecondition?.open) + ", closed → " + destination(o.timecondition?.closed);
-			case "announcement": return name(o.announcement?.promptId) + " → " + destination(o.announcement?.then);
-			case "voicemail": return o.voicemail?.email ?? "";
-			case "prompt": return o.prompt?.text ?? "";
-			case "httplookup": return o.httplookup?.url ?? "";
-			case "program": return o.program?.program ?? "";
+			case api.KindExtension: return [o.extension?.dnd ? "DND" : "", o.extension?.forwardAlways ? "forwarded to " + o.extension.forwardAlways : "", o.extension?.voicemailId ? "voicemail " + name(o.extension.voicemailId) : ""].filter(Boolean).join(", ");
+			case api.KindDevice: return `${o.device?.type} of ${name(o.device?.extensionId)}, user ${o.device?.username}`;
+			case api.KindTrunk: return `${o.trunk?.mode} ${o.trunk?.host}:${o.trunk?.port}/${o.trunk?.transport}`;
+			case api.KindDID: return "through " + name(o.did?.trunkId);
+			case api.KindInbound: return (o.inbound?.didId ? name(o.inbound.didId) : "any DID") + " → " + destination(o.inbound?.destination);
+			case api.KindOutbound: return `${o.outbound?.order ?? 0}. ${o.outbound?.category}: ` + (o.outbound?.patterns ?? []).map((p) => (p.prefix ?? "") + "|" + p.match).join(" ");
+			case api.KindClassOfServ: return (o.cos?.allowed ?? []).join(", ");
+			case api.KindRingGroup: return `${o.ringgroup?.members?.length} members, ${o.ringgroup?.strategy}, then ${destination(o.ringgroup?.onNoAnswer)}`;
+			case api.KindIVR: return `${o.ivr?.options?.length ?? 0} options, timeout → ${destination(o.ivr?.onTimeout)}`;
+			case api.KindSchedule: return `${o.schedule?.timeZone}, ${o.schedule?.weekly?.length} hours, ${o.schedule?.closed?.length ?? 0} closed`;
+			case api.KindTimeCondition: return "open → " + destination(o.timecondition?.open) + ", closed → " + destination(o.timecondition?.closed);
+			case api.KindAnnouncement: return name(o.announcement?.promptId) + " → " + destination(o.announcement?.then);
+			case api.KindVoicemail: return o.voicemail?.email ?? "";
+			case api.KindPrompt: return o.prompt?.text ?? "";
+			case api.KindHTTPLookup: return o.httplookup?.url ?? "";
+			case api.KindProgram: return o.program?.program ?? "";
 		}
 		return "";
 	};
@@ -506,7 +506,7 @@ function tracePage(): Page {
 			if (at.value) input.at = new Date(at.value).toISOString();
 			if (digits.value.trim()) input.digits = digits.value.split(",").map((d) => d.trim());
 			if (extension.value.trim()) {
-				const found = ((await config.List({ tenantId: input.tenantId, kind: "extension" })) ?? []).find((o) => o.number === extension.value.trim());
+				const found = ((await config.List({ tenantId: input.tenantId, kind: api.KindExtension })) ?? []).find((o) => o.number === extension.value.trim());
 				if (!found) throw new Error("No extension " + extension.value.trim());
 				input.extensionId = found.id;
 			}
@@ -526,8 +526,8 @@ function tracePage(): Page {
 
 function usersPage(): Page {
 	const element = h("div");
-	const managing = me.role === "provider" || me.role === "admin";
-	const roles = () => (tenant ? ["user", "operator", "admin"] : ["provider"]);
+	const managing = me.role === api.RoleProvider || me.role === api.RoleAdmin;
+	const roles = () => (tenant ? [api.RoleUser, api.RoleOperator, api.RoleAdmin] : [api.RoleProvider]);
 	const select = (options: string[], value: string) => h("select", {}, ...options.map((o) => h("option", { value: o, selected: o === value }, o)));
 
 	const create = () => {
@@ -574,7 +574,7 @@ function auditPage(): Page {
 	const element = h("div");
 	return {
 		title: "Audit", element, refresh: async () => {
-			const entries = (await audit.List({ tenantId: me.role === "provider" ? "" : tenant?.id, limit: 500 })) ?? [];
+			const entries = (await audit.List({ tenantId: me.role === api.RoleProvider ? "" : tenant?.id, limit: 500 })) ?? [];
 			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, "Audit")),
 				table(["When", "Who", "Did", "To", ""], entries, (e) => [new Date(e.at).toLocaleString(), e.actor, e.action, e.object, e.detail ?? ""]));
 		},
@@ -606,10 +606,10 @@ function blocks(numbers: string[]): string[] {
 // 0004f2aabbcc (1 MAC)", the first few blocks of each.
 function assigned(all: api.Assignment[], tenantId: string): string {
 	const parts: string[] = [];
-	for (const kind of ["did", "mac"]) {
+	for (const kind of [api.AssignDID, api.AssignMAC]) {
 		const keys = all.filter((a) => a.tenantId === tenantId && a.kind === kind).map((a) => a.key);
 		if (keys.length === 0) continue;
-		const shown = kind === "did" ? blocks(keys) : keys;
+		const shown = kind === api.AssignDID ? blocks(keys) : keys;
 		const what = kind.toUpperCase() + (keys.length === 1 ? "" : "s");
 		parts.push(shown.slice(0, 4).join(", ") + (shown.length > 4 ? ", …" : "") + ` (${keys.length} ${what})`);
 	}
@@ -629,10 +629,10 @@ function tenantsPage(): Page {
 			["Take back DIDs", undids], ["Take back MACs", unmacs]), [
 			{ label: "Cancel" },
 			{ label: "Save", kind: "primary", run: async () => {
-				if (keys(undids).length) await tenants.Unassign({ kind: "did", keys: keys(undids) });
-				if (keys(unmacs).length) await tenants.Unassign({ kind: "mac", keys: keys(unmacs) });
-				if (keys(dids).length) await tenants.Assign({ tenantId: t.id, kind: "did", keys: keys(dids) });
-				if (keys(macs).length) await tenants.Assign({ tenantId: t.id, kind: "mac", keys: keys(macs) });
+				if (keys(undids).length) await tenants.Unassign({ kind: api.AssignDID, keys: keys(undids) });
+				if (keys(unmacs).length) await tenants.Unassign({ kind: api.AssignMAC, keys: keys(unmacs) });
+				if (keys(dids).length) await tenants.Assign({ tenantId: t.id, kind: api.AssignDID, keys: keys(dids) });
+				if (keys(macs).length) await tenants.Assign({ tenantId: t.id, kind: api.AssignMAC, keys: keys(macs) });
 			} },
 		]);
 	};
@@ -704,8 +704,8 @@ function callsPage(): Page {
 // reach is a registration's status: internal/link's Reach.
 function reach(r: api.Registration): string {
 	switch (r.status) {
-		case "reachable": return (r.roundTripMs ?? 0) < 1 ? "<1 ms" : Math.round(r.roundTripMs ?? 0) + " ms";
-		case "unreachable": return "no answer";
+		case api.StatusReachable: return (r.roundTripMs ?? 0) < 1 ? "<1 ms" : Math.round(r.roundTripMs ?? 0) + " ms";
+		case api.StatusUnreachable: return "no answer";
 	}
 	return "";
 }
@@ -738,7 +738,7 @@ function voicemailPage(): Page {
 	return {
 		title: "Voicemail", element, refresh: async () => {
 			if (!tenant) return;
-			const [list, boxes] = await Promise.all([calls.Messages({ tenantId: tenant.id }), config.List({ tenantId: tenant.id, kind: "voicemail" }).catch(() => [])]);
+			const [list, boxes] = await Promise.all([calls.Messages({ tenantId: tenant.id }), config.List({ tenantId: tenant.id, kind: api.KindVoicemail }).catch(() => [])]);
 			const names = new Map((boxes ?? []).map((b) => [b.id ?? "", b.name]));
 			const messages = list ?? [];
 			const fresh = messages.filter((m) => m.new).length;
@@ -762,7 +762,7 @@ function trunksPage(): Page {
 	return {
 		title: "Trunks", element, refresh: async () => {
 			if (!tenant) return;
-			const [list, trunks] = await Promise.all([live.Trunks(tenant.id), config.List({ tenantId: tenant.id, kind: "trunk" })]);
+			const [list, trunks] = await Promise.all([live.Trunks(tenant.id), config.List({ tenantId: tenant.id, kind: api.KindTrunk })]);
 			const names = new Map((trunks ?? []).map((t) => [t.id ?? "", t.name]));
 			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, "Trunks")),
 				(list ?? []).length === 0 ? h("p", { class: "muted" }, "No trunk is enabled.") :
@@ -777,7 +777,7 @@ function phonesPage(): Page {
 	return {
 		title: "Phones", element, refresh: async () => {
 			if (!tenant) return;
-			const [list, devices] = await Promise.all([live.Registrations(tenant.id), config.List({ tenantId: tenant.id, kind: "device" })]);
+			const [list, devices] = await Promise.all([live.Registrations(tenant.id), config.List({ tenantId: tenant.id, kind: api.KindDevice })]);
 			const names = new Map((devices ?? []).map((d) => [d.id ?? "", d.name]));
 			element.replaceChildren(h("div", { class: "toolbar" }, h("h2", {}, "Phones")),
 				(list ?? []).length === 0 ? h("p", { class: "muted" }, "No phone is registered.") :
@@ -794,7 +794,7 @@ function mePage(): Page {
 	return {
 		title: "Me", element, refresh: async () => {
 			const mine = (await config.List({ tenantId: tenant?.id ?? "" })) ?? [];
-			const extension = mine.find((o) => o.kind === "extension" && o.extension?.userId === me.user?.id);
+			const extension = mine.find((o) => o.kind === api.KindExtension && o.extension?.userId === me.user?.id);
 			const voicemail = mine.find((o) => o.id === extension?.extension?.voicemailId);
 			const password = h("button", { type: "button", click: changePassword }, "Change password…");
 			if (!extension) {

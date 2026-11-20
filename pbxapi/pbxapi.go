@@ -28,7 +28,7 @@ import (
 )
 
 //go:generate go run goframework.io/app-plugin/stub Auth System Tenants Users Audit
-//go:generate go run goframework.io/app-plugin/stub -typescript ../wui/web/src/pbxapi.ts -client app-client-typescript -events Config=Events -states Config=States Auth System Tenants Users Audit Config Live Calls
+//go:generate go run goframework.io/app-plugin/stub -typescript ../wui/web/src/pbxapi.ts -client app-client-typescript -events Config=Events -states Config=States -constants -values Kinds Auth System Tenants Users Audit Config Live Calls
 
 // Version is the API's version.
 const Version = "0.7.0"

@@ -852,3 +852,66 @@ export function implementCalls(implementation: CallsImplementation): Implementat
 		},
 	};
 }
+
+// The values of the API's package (-constants, -values), as encoding/json
+// writes them.
+export const KindExtension = "extension";
+export const KindDevice = "device";
+export const KindTrunk = "trunk";
+export const KindDID = "did";
+export const KindInbound = "inbound";
+export const KindOutbound = "outbound";
+export const KindClassOfServ = "cos";
+export const KindRingGroup = "ringgroup";
+export const KindIVR = "ivr";
+export const KindSchedule = "schedule";
+export const KindTimeCondition = "timecondition";
+export const KindAnnouncement = "announcement";
+export const KindVoicemail = "voicemail";
+export const KindPrompt = "prompt";
+export const KindHTTPLookup = "httplookup";
+export const KindProgram = "program";
+export const DestHangup = "hangup";
+export const DestExternal = "external";
+export const RecordNever = "never";
+export const RecordAlways = "always";
+export const RecordOnDemand = "ondemand";
+export const DigestAny = "";
+export const DigestMD5 = "md5";
+export const DigestSHA256 = "sha-256";
+export const DevicePhone = "phone";
+export const DeviceSoftphone = "softphone";
+export const DeviceWebRTC = "webrtc";
+export const TrunkRegister = "register";
+export const TrunkIP = "ip";
+export const NumberE164 = "e164";
+export const NumberE164NoPlus = "e164noplus";
+export const NumberNational = "national";
+export const CategoryLocal = "local";
+export const CategoryNational = "national";
+export const CategoryMobile = "mobile";
+export const CategoryInternational = "international";
+export const CategoryPremium = "premium";
+export const CategoryEmergency = "emergency";
+export const RingAll = "all";
+export const RingHunt = "hunt";
+export const RingMemoryHunt = "memoryhunt";
+export const RingRandom = "random";
+export const OverrideOpen = "open";
+export const OverrideClosed = "closed";
+export const TrunkRegistered = "registered";
+export const TrunkRegistering = "registering";
+export const TrunkFailed = "failed";
+export const TrunkReady = "ready";
+export const StatusReachable = "reachable";
+export const StatusUnreachable = "unreachable";
+export const Version = "0.7.0";
+export const SocketName = "pbxd.sock";
+export const RoleProvider = "provider";
+export const RoleAdmin = "admin";
+export const RoleOperator = "operator";
+export const RoleUser = "user";
+export const AssignDID = "did";
+export const AssignMAC = "mac";
+export const MaxAssign = 10000;
+export const Kinds = ["extension","device","ringgroup","ivr","timecondition","schedule","announcement","voicemail","prompt","httplookup","program","trunk","did","inbound","outbound","cos"];
