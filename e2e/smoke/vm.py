@@ -46,6 +46,35 @@ def first_window_fits(s, gui):
             seen={"frame": (x, y, w, h), "client": gui.window()["client"]})
 
 
+def ring_pixels(s, gui, found, pad=4):
+    """The strongly coloured pixels in and just round a button (its box,
+    pad logical pixels more each way), from a fresh picture of the screen:
+    a focus ring's accent (Breeze's rings are coloured; a resting button is
+    greys). Commander's gate's check (goframework R346)."""
+    frame = s.session.shot()
+    cx, cy = gui.window()["client"][:2]
+    x, y, w, h = found["box"]
+    scale = s.scale
+    box = frame.crop((cx + x - pad) * scale, (cy + y - pad) * scale, (cx + x + w + pad) * scale, (cy + y + h + pad) * scale)
+    count = 0
+    for at in range(0, len(box.rgba), 4):
+        r, g, b = box.rgba[at], box.rgba[at + 1], box.rgba[at + 2]
+        if max(r, g, b) - min(r, g, b) > 80:
+            count += 1
+    return count
+
+
+def ring_on(s, gui, name, other):
+    """The focus ring shows on the button named name and not on the
+    button named other (both in the question), as commander's gate has it."""
+    on, off = node(gui, name, "button"), node(gui, other, "button")
+    s.check(on is not None and off is not None, f"the buttons {name!r} and {other!r}", seen=(on, off))
+    time.sleep(0.5)
+    lit, rest = ring_pixels(s, gui, on), ring_pixels(s, gui, off)
+    s.note(f"focus ring: {lit} coloured pixels round {name!r}, {rest} round {other!r}")
+    s.check(lit > 4 * rest + 20, f"the focus ring drawn round {name!r} (R346)", seen={name: lit, other: rest})
+
+
 def button_picture(s, gui, name, pad=4):
     """A fresh picture of the button named name and just round it (pad
     logical pixels more each way), in the output's pixels."""
@@ -125,6 +154,32 @@ def smoke(s):
         page.wait("asked again", "document.querySelector('#confirm').open")
         page.click("#confirm-delete")
         page.wait("the extension gone", "![...document.querySelectorAll('td')].some(td => td.textContent === 'Reception')", timeout=15)
+    luma = ("(() => { const c = getComputedStyle(document.body).backgroundColor.match(/[0-9.]+/g).map(Number);"
+            " return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; })()")
+    with s.step("web: light whatever the system's scheme; Settings offers Light and Dark, Dark kept in the browser"):
+        page.dark(True)
+        time.sleep(0.3)
+        s.check(page.eval(luma) > 160, "light under a dark system scheme (the page's own theme, Light by default)", page.eval(luma))
+        page.press("#settings")
+        page.wait("Settings open, Light and Dark alone, Light picked",
+                  "document.querySelector('#settings-dialog').open && [...document.querySelectorAll('#settings-dialog input[name=theme]')].map(r => r.value + (r.checked ? '*' : '')).join('|') === 'light*|dark'")
+        page.shot("settings")
+        page.press("#settings-dialog input[value=dark]")
+        page.wait("a dark background", luma + " < 80")
+        page.press("#settings-close")
+        page.wait("Settings closed", "!document.querySelector('#settings-dialog').open")
+        page.shot("dark")
+        try:
+            page.eval("setTimeout(() => location.reload(), 50), true")
+        except Exception:
+            pass
+        time.sleep(1.5)
+        page.wait("still dark after a reload", "document.readyState === 'complete' && " + luma + " < 80", timeout=15)
+        page.press("#settings")
+        page.press("#settings-dialog input[value=light]")
+        page.press("#settings-close")
+        page.wait("light again", luma + " > 160")
+        page.dark(False)
     with s.step("web: no console error or uncaught exception"):
         page.check_errors("the page")
 
@@ -139,6 +194,24 @@ def smoke(s):
         gui.dump("objects")
         gui.shot("objects")
         first_window_fits(s, gui)
+    with s.step("GUI: the chrome: no menu bar, no status bar, no window-menu button, no problem strip; Settings in the title bar, sized as the caption's buttons"):
+        tree = gui.tree()
+        s.check(not [n for n in tree if n["role"] in ("menu bar", "status bar")], "no menu bar or status bar",
+                [(n["role"], n["name"]) for n in tree if n["role"] in ("menu bar", "status bar")])
+        s.check(not gui.find("Window Menu"), "no window-menu button")
+        s.check(not [n for n in gui.find("Problem") if n["box"][2] > 0 and n["box"][3] > 0], "no problem strip while there is none")
+        settings = node(gui, "Settings", "button")
+        tabs = [n for n in tree if n["role"] == "page tab" and n["box"][3] > 0]
+        s.check(settings is not None, "a Settings button", [(n["name"], n["role"]) for n in tree if "button" in n["role"]])
+        s.check(tabs and settings["box"][1] + settings["box"][3] <= min(t["box"][1] for t in tabs), "Settings above the tabs, in the title bar",
+                (settings and settings["box"], [t["box"] for t in tabs][:2]))
+        caption = [n for n in tree if n["name"] in ("Minimize", "Maximize", "Close") and "button" in n["role"] and n["box"][2] > 0]
+        if caption:
+            c = caption[0]["box"]
+            s.check(abs(settings["box"][3] - c[3]) <= 2, "Settings as tall as the caption's buttons (R234)", (settings["box"], c))
+            s.check(settings["box"][0] < min(n["box"][0] for n in caption), "Settings before the caption's buttons", (settings["box"], c))
+        else:
+            s.note("no toolkit-drawn caption buttons (the desktop frames the window): Settings' size against them not checked")
     with s.step("GUI: Delete asks with No (the safe answer) focused, the focus drawn on it; Return keeps the extension; Tab and Return (Yes) delete it (R211)"):
         click_node(s, gui, "Front desk", "cell")
         s.wait("the row selected", lambda: any("Front desk" in (n["name"] or "") and "selected" in n["states"] for n in gui.find("Front desk", exact=False)),
@@ -150,6 +223,7 @@ def smoke(s):
         gui.dump("delete-asked")
         no_focused, yes_resting = button_picture(s, gui, "No"), button_picture(s, gui, "Yes")
         gui.shot("delete-asked", window="all")
+        ring_on(s, gui, "No", "Yes")
         gui.key("Return")
         s.wait("the question gone", lambda: node(gui, "Yes", "button") is None, timeout=10)
         time.sleep(1)
@@ -169,6 +243,34 @@ def smoke(s):
         s.wait("the extension gone", lambda: node(gui, "Front desk", "cell") is None, timeout=15)
         s.check("Front desk" not in s.run("pbxctl", ["objects", "list", "--tenant", "acme"], home=home), "gone from pbxd")
         gui.shot("deleted")
+    with s.step("GUI: Settings › Appearance: Breeze light chosen by default; Adwaita picked, kept in pbx-gui's own file"):
+        theme = home.folder / ".config" / "comms-pbx" / "pbx-gui-theme.json"
+        s.check(not theme.exists(), "no theme file before a pick")
+        gui.press("Settings")
+        s.wait("Settings' window", lambda: len(gui.windows()) == 2, timeout=10)
+        s.wait("the themes, Breeze light (Plasma 6) the one chosen",
+               lambda: any(n["role"] == "table row" and n["name"].startswith("Breeze (Plasma 6),") and "selected" in n["states"] for n in gui.tree()),
+               timeout=10, seen=lambda: [n["name"] for n in gui.tree() if "selected" in n["states"]])
+        gui.dump("settings")
+        gui.shot("settings", window="all")
+        adwaita = [n for n in gui.tree() if n["role"] == "table row" and n["name"].startswith("Adwaita")]
+        s.check(adwaita, "Adwaita in the list", [n["name"] for n in gui.tree() if n["role"] == "table row"][:40])
+        gui.press(adwaita[0]["name"], "table row")
+        s.wait("the theme file written, Adwaita in it", lambda: theme.exists() and "adwaita" in theme.read_text().lower(), timeout=8)
+        gui.shot("settings-picked", window="all")
+        for w in gui.windows()[1:]:
+            s.session.msg(f"[con_id={w['id']}] kill")
+        s.wait("Settings closed", lambda: len(gui.windows()) == 1)
+    with s.step("GUI: started again, the theme kept: Adwaita the one chosen"):
+        s.session.msg(f"[pid={gui.pid}] kill")
+        s.wait("the GUI ended", lambda: not gui.alive(), timeout=10)
+        gui = s.gui("gui-again", "pbx-gui", ["--daemon", socket], home=home)
+        s.wait("the pages", lambda: node(gui, "Settings", "button") and any(n["role"] == "page tab" for n in gui.tree()), timeout=20)
+        gui.press("Settings")
+        s.wait("Adwaita the one chosen",
+               lambda: any(n["role"] == "table row" and n["name"].startswith("Adwaita") and "selected" in n["states"] for n in gui.tree()),
+               timeout=10, seen=lambda: [n["name"] for n in gui.tree() if "selected" in n["states"]])
+        gui.shot("kept", window="all", may_grow=True)
 
     tui = None
     with s.step("pbxctl: the terminal's extension", critical=True):
