@@ -3,7 +3,9 @@
   "programs": [
     {"name": "pbxd", "dir": ".", "package": "./daemon"},
     {"name": "pbxctl", "dir": ".", "package": "./ctl"},
-    {"name": "pbx-wui", "dir": ".", "package": "./wui"}
+    {"name": "pbx-wui", "dir": ".", "package": "./wui"},
+    {"name": "pbx-gui", "dir": ".", "package": "./gui"},
+    {"name": "pbx-tui", "dir": ".", "package": "./tui"}
   ],
   "tests": [
     {"dir": ".", "go": "-race ./..."}
