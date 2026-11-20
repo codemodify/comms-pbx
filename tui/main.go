@@ -5,7 +5,8 @@
 //	pbx-tui                                            pbxd on this machine, as its administrator
 //	pbx-tui --daemon wss://pbx.example.com:7444/clients  signs in, the token kept for next time
 //
-// Ctrl+P lists every command; F2 switches tenant (providers); Ctrl+Q quits.
+// Ctrl+P lists every command; F2 switches tenant (providers); Ctrl+Q quits,
+// and Alt+X, every suite TUI's quit (the owner, 2026-11-18).
 package main
 
 import (
@@ -69,6 +70,7 @@ func run(given *flags) error {
 
 	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-pbx"})
 	widgets.AddCommandPalette(app)
+	terminalKeys(app)
 	t := &tui{app: app, ctx: ctx, address: address, status: widgets.NewStatusBar(), body: ui.Column()}
 	t.body.SetHeight(ui.Fill(1))
 	t.status.SetLeft("connecting to " + address)
@@ -79,6 +81,16 @@ func run(given *flags) error {
 		t.pbx.Close()
 	}
 	return err
+}
+
+// terminalKeys leaves the terminal only the window's keys (the owner,
+// 2026-11-18): Ctrl+Q quits, as the header says, and Alt+X, every suite
+// TUI's quit; terminal-ui's Ctrl+C quit, Ctrl+L redraw and Ctrl+Z suspend
+// have no meaning in the window, so they go.
+func terminalKeys(app *ui.App) {
+	app.Bind("app.quit", "ctrl+q", "alt+x")
+	app.Bind("app.suspend")
+	app.Bind("app.redraw")
 }
 
 // tui is the app and what it shows.
