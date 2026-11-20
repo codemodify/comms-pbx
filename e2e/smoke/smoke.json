@@ -10,5 +10,6 @@
   "tests": [
     {"dir": ".", "go": "-race ./..."}
   ],
-  "vm": {"timeout": 600, "screen": [1366, 768], "scale": 1.75}
+  "vm": {"timeout": 600, "screen": [1366, 768], "scale": 1.75},
+  "w11": {"driver": "w11.py", "timeout": 600}
 }
