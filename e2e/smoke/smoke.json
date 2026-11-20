@@ -10,5 +10,5 @@
   "tests": [
     {"dir": ".", "go": "-race ./..."}
   ],
-  "vm": {"timeout": 600, "screen": [1366, 768]}
+  "vm": {"timeout": 600, "screen": [1366, 768], "scale": 1.75}
 }
