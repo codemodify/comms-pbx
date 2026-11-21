@@ -211,12 +211,13 @@ type leg struct {
 	answered bool
 	ringing  bool
 	ended    bool
-	other    *leg // the leg it is bridged with
+	other    *leg          // the leg it is bridged with
+	bridged  chan struct{} // closed once it is first bridged
 }
 
 // newLeg is a leg of tenantID's.
 func (thisRef *Server) newLeg(tenantID string) *leg {
-	return &leg{server: thisRef, tenantID: tenantID, refers: make(chan referral), handoff: make(chan chan *leg)}
+	return &leg{server: thisRef, tenantID: tenantID, refers: make(chan referral), handoff: make(chan chan *leg), bridged: make(chan struct{})}
 }
 
 // setDialog gives the leg its dialog, and keeps it among the legs a
@@ -236,6 +237,13 @@ func (thisRef *leg) setPartner(other *leg) {
 	thisRef.mutex.Lock()
 	defer thisRef.mutex.Unlock()
 	thisRef.other = other
+	if other != nil && thisRef.bridged != nil {
+		select {
+		case <-thisRef.bridged:
+		default:
+			close(thisRef.bridged)
+		}
+	}
 }
 
 // Answer sends the 200 with pbxd's answer.

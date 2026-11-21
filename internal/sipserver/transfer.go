@@ -29,6 +29,16 @@ func (thisRef *leg) refer(d *dialog.Dialog, transaction *sip.ServerTransaction) 
 		_ = d.Respond(transaction, d.NewResponse(transaction, 400, ""))
 		return
 	}
+	// a phone may transfer as soon as it has answered: its 200 can reach
+	// the caller before the engine bridges the two legs, so a REFER waits
+	// for the first bridge (a while at most, or the dialog's end)
+	if thisRef.partner() == nil && thisRef.bridged != nil {
+		select {
+		case <-thisRef.bridged:
+		case <-d.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
 	if thisRef.partner() == nil {
 		_ = d.Respond(transaction, d.NewResponse(transaction, 603, "Not in a call"))
 		return
