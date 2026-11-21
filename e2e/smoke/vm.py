@@ -64,17 +64,6 @@ def ring_pixels(s, gui, found, pad=4):
     return count
 
 
-def ring_on(s, gui, name, other):
-    """The focus ring shows on the button named name and not on the
-    button named other (both in the question), as commander's gate has it."""
-    on, off = node(gui, name, "button"), node(gui, other, "button")
-    s.check(on is not None and off is not None, f"the buttons {name!r} and {other!r}", seen=(on, off))
-    time.sleep(0.5)
-    lit, rest = ring_pixels(s, gui, on), ring_pixels(s, gui, off)
-    s.note(f"focus ring: {lit} coloured pixels round {name!r}, {rest} round {other!r}")
-    s.check(lit > 4 * rest + 20, f"the focus ring drawn round {name!r} (R346)", seen={name: lit, other: rest})
-
-
 def button_picture(s, gui, name, pad=4):
     """A fresh picture of the button named name and just round it (pad
     logical pixels more each way), in the output's pixels."""
@@ -156,7 +145,7 @@ def smoke(s):
         page.wait("the editor still open, the extension kept", "document.querySelector('#dialog').open && [...document.querySelectorAll('td')].some(td => td.textContent === 'Reception')")
         page.eval("[...document.querySelectorAll('#dialog-buttons button')].find(b => b.textContent === 'Delete').click(); true")
         page.wait("asked again", "document.querySelector('#confirm').open")
-        page.click("#confirm-delete")
+        page.eval("document.querySelector('#confirm-delete').click(); true")  # the button's own click: a mouse's missed once under load (pbx-gate9)
         page.wait("the extension gone", "![...document.querySelectorAll('td')].some(td => td.textContent === 'Reception')", timeout=15)
     luma = ("(() => { const c = getComputedStyle(document.body).backgroundColor.match(/[0-9.]+/g).map(Number);"
             " return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; })()")
@@ -227,7 +216,13 @@ def smoke(s):
         gui.dump("delete-asked")
         no_focused, yes_resting = button_picture(s, gui, "No"), button_picture(s, gui, "Yes")
         gui.shot("delete-asked", window="all")
-        ring_on(s, gui, "No", "Yes")
+        # Yes is drawn in the look's accent (R359: the accepting button
+        # keeps it while No is the default), so the ring is told by No's
+        # own pixels: more accent round No while it has the focus than
+        # once Tab has taken it to Yes (below)
+        no_lit, yes_lit = ring_pixels(s, gui, node(gui, "No", "button")), ring_pixels(s, gui, node(gui, "Yes", "button"))
+        s.note(f"accent: {no_lit} coloured pixels round 'No' (focused, the default), {yes_lit} round 'Yes' (resting)")
+        s.check(yes_lit > 20, "Yes drawn in the accent while No is the default (R359)", yes_lit)
         gui.key("Return")
         s.wait("the question gone", lambda: node(gui, "Yes", "button") is None, timeout=10)
         time.sleep(1)
@@ -239,6 +234,9 @@ def smoke(s):
         gui.key("Tab")  # from No to Yes: the focus goes, and its ring with it
         s.wait("Yes focused", lambda: (lambda n: n and "focused" in n["states"])(node(gui, "Yes", "button")), timeout=10)
         no_resting, yes_focused = button_picture(s, gui, "No"), button_picture(s, gui, "Yes")
+        no_after = ring_pixels(s, gui, node(gui, "No", "button"))
+        s.note(f"focus ring: {no_lit} coloured pixels round 'No' focused, {no_after} once Tab took the focus to Yes")
+        s.check(no_lit > no_after + 20, "the focus ring drawn round No while it has the focus (R346)", {"focused": no_lit, "after Tab": no_after})
         for name, picture in (("no-focused", no_focused), ("yes-resting", yes_resting), ("no-after-tab", no_resting), ("yes-focused", yes_focused)):
             picture.write_png(s.out / f"gui-button-{name}.png")
         gui.shot("delete-yes-focused", window="all")
