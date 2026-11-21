@@ -120,7 +120,7 @@ func (thisRef *voicemailPage) remove() {
 		if choice == 1 {
 			thisRef.t.call(func(ctx context.Context) error { return thisRef.t.pbx.Calls.DeleteMessage(ctx, thisRef.ref(m)) })
 		}
-	}, widgets.DefaultButton(0))
+	}, widgets.PrimaryButton(1), widgets.DefaultButton(0))
 }
 
 // newTrunks is how the tenant's trunks stand.

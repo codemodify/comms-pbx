@@ -25,6 +25,7 @@ import (
 
 	"goframework.io/app-plugin/apptest"
 	"goframework.io/app-plugin/apptest/terminal"
+	"goframework.io/terminal/terminaltest"
 )
 
 // step runs one named step as a subtest, so a failure names what broke;
@@ -114,6 +115,13 @@ func TestSmoke(t *testing.T) {
 		if cancel == del {
 			t.Fatalf("Cancel and Delete look the same: %+v", cancel)
 		}
+		// Delete drawn in the accent (R363's PrimaryButton: Light's
+		// ControlPrimary, bold on the accent's ground), not as a plain
+		// button (no attribute, the controls' ground), while Cancel is the
+		// default with the focus
+		if del.Attributes&terminaltest.Bold == 0 {
+			t.Fatalf("Delete drawn plain: %+v (Cancel %+v)", del, cancel)
+		}
 		tui.In(t).Key("enter")
 		tui.In(t).WaitUntil("the question gone", func(screen string) bool { return !strings.Contains(screen, `Delete extension "Reception"?`) })
 		if !strings.Contains(tui.Text(), "Reception") {
@@ -184,7 +192,7 @@ func TestSmoke(t *testing.T) {
 
 // buttons are the looks of the question's Cancel and Delete buttons (the
 // first cell of each, on Cancel's row).
-func buttons(t *testing.T, tui *terminal.Terminal) (cancel, del any) {
+func buttons(t *testing.T, tui *terminal.Terminal) (cancel, del terminaltest.Style) {
 	t.Helper()
 	for row, line := range tui.Screen() {
 		cells := []rune(line)
@@ -201,5 +209,5 @@ func buttons(t *testing.T, tui *terminal.Terminal) (cancel, del any) {
 		return tui.Emulator().Cell(column, row).Style, tui.Emulator().Cell(column+len([]rune(rest[:after])), row).Style
 	}
 	t.Fatalf("no Cancel on the screen:\n%s", tui.Text())
-	return nil, nil
+	return cancel, del
 }

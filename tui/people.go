@@ -164,7 +164,7 @@ func (thisRef *usersPage) remove() {
 		if choice == 1 {
 			thisRef.t.call(func(ctx context.Context) error { return thisRef.t.pbx.Users.Delete(ctx, user.ID) })
 		}
-	}, widgets.DefaultButton(0))
+	}, widgets.PrimaryButton(1), widgets.DefaultButton(0))
 }
 
 // tenantsPage is the install's tenants, for providers.
@@ -292,7 +292,7 @@ func (thisRef *tenantsPage) remove() {
 			if choice == 1 {
 				thisRef.t.call(func(ctx context.Context) error { return thisRef.t.pbx.Tenants.Delete(ctx, tenant.ID) })
 			}
-		}, widgets.DefaultButton(0))
+		}, widgets.PrimaryButton(1), widgets.DefaultButton(0))
 }
 
 // auditPage is the log of changes.
