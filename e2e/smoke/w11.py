@@ -6,7 +6,9 @@ and an extension; pbx-gui opens within the screen as the local
 administrator with the extension listed; its Delete asks with No focused;
 Return keeps the extension; asked again, No's focus is shown (the
 Tab-diff: No's pixels change when Tab takes the focus to Yes, and Yes's
-then) and Escape keeps it; pbx-tui in Windows' default terminal
+then) and Escape keeps it; Settings in a window of its own, within the
+screen, wearing the owner's frame with one caption (R370); pbx-tui in
+Windows' default terminal
 (Windows Terminal: its picture); pbx-wui's page in w11's Edge.
 
     python3 ~/go/src/goframework.io/tools/pretry.py comms-pbx --steps w11
@@ -114,6 +116,30 @@ def smoke(s):
         gui.focus_ring(no[0], yes[0], window=w)
         gui.key("Escape", window=w)
         kept("Escape")
+
+    with s.step("GUI: Settings opens a window of its own within the screen, in the owner's frame with one caption (goframework R370)", timeout=90):
+        gui.press("Settings")
+        s.wait("Settings' window", lambda: len(gui.windows()) == 2, timeout=15, seen=lambda: [(w["caption"], w["frame"]) for w in gui.windows()])
+        time.sleep(1)  # its first frame drawn
+        main = gui.window()
+        settings = next(w for w in gui.windows() if w["id"] != main["id"])
+        gui.dump("settings")
+        gui.shot("settings", window="all")
+        sw, sh = s.screen
+        ax, ay, aw, ah = s.area
+        x, y, w, h = settings["frame"]
+        s.check(x >= ax and y >= ay and x + w <= ax + aw and y + h <= ay + ah and w <= sw and h <= sh,
+                "the Settings window within the screen's work area", {"frame": settings["frame"], "area": s.area})
+        index = gui.windows().index(next(v for v in gui.windows() if v["id"] == settings["id"]))
+        tree = [n for n in gui.tree() if n["path"][0] == index]
+        closes = [n for n in tree if n["name"] == "Close" and "button" in n["role"] and n["box"][2] > 0]
+        titles = [n for n in tree if n["role"] == "title bar"]
+        s.note(f"Settings: frame {settings['frame']}, client {settings['client']}, {len(titles)} title bar(s), "
+               f"{len(closes)} Close button(s) (the caption's and its own), {len([n for n in tree if n['name'] == 'comms-pbx settings'])} node(s) named its title")
+        s.check(len(titles) <= 1 and len([c for c in closes if c["box"][1] < 60]) == 1,
+                "one caption: one title bar, one Close in it", {"title bars": len(titles), "Closes": [c["box"] for c in closes]})
+        gui.act(next(c for c in closes if c["box"][1] >= 60))  # its own Close, under the themes
+        s.wait("Settings closed", lambda: len(gui.windows()) == 1, timeout=10)
 
     with s.step("TUI: the terminal UI opens in Windows' terminal (Windows Terminal, the default)", timeout=90):
         tui = terminal(s, "pbx-tui", home)
