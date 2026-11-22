@@ -1,0 +1,34 @@
+{
+  "kind": "appkatalog/source",
+  "schema": 1,
+  "app": "codemodify.net/comms-pbx",
+  "publisher": {"name": {"en": "codemodify"}, "url": "https://codemodify.net"},
+  "title": {"en": "PBX"},
+  "summary": {"en": "An IP PBX: extensions, trunks, ring groups, IVRs and voicemail over SIP"},
+  "description": {"en": "An IP PBX to replace Asterisk and FreePBX: one daemon and three UIs (desktop, terminal, web) for admins, operators and users.\n\nExtensions, devices, trunks, DIDs, routes, classes of service, ring groups, IVRs, schedules, time conditions, announcements, voicemail and prompts, checked as a whole and traced call by call. Phones register over UDP, TCP, TLS or WebSocket and call each other; tenants keep their own domains, users and audit log.\n\nEach user has a page of their own: do not disturb, forwarding, the voicemail PIN and their password."},
+  "tags": ["pbx", "voip", "sip", "telephony"],
+  "license": {"spdx": "LicenseRef-The-Free-License", "url": "https://licenseplanet.net/the-free-license"},
+  "links": {"source": "https://github.com/codemodify/comms-pbx"},
+  "channels": ["stable"],
+  "platforms": ["linux/amd64"],
+  "dist": "dist/{os}-{arch}",
+  "format": {"*": "tar.xz"},
+  "commands": [
+    {"name": "pbx-gui", "main": true, "path": {"linux": "bin/pbx-gui"},
+     "menu": {"title": {"en": "PBX"}, "comment": {"en": "Run the phone system: extensions, trunks, calls and voicemail"}, "categories": ["Network", "Telephony"]}},
+    {"name": "pbx-tui", "path": {"linux": "bin/pbx-tui"},
+     "menu": {"title": {"en": "PBX (terminal)"}, "comment": {"en": "Run the phone system in a terminal"}, "terminal": true, "categories": ["Network", "Telephony"]}},
+    {"name": "pbx-wui", "path": {"linux": "bin/pbx-wui"}},
+    {"name": "pbxd", "path": {"linux": "bin/pbxd"}},
+    {"name": "pbxctl", "path": {"linux": "bin/pbxctl"}}
+  ],
+  "media": {
+    "screenshots": [
+      {"file": "art/appkatalog/screenshots/1-pbx.png", "caption": {"en": "The PBX's objects, Extensions open"}},
+      {"file": "art/appkatalog/screenshots/2-terminal.png", "caption": {"en": "The same in a terminal"}},
+      {"file": "art/appkatalog/screenshots/3-web.png", "caption": {"en": "And in the browser"}}
+    ]
+  },
+  "permissions": ["network", "files-home"],
+  "data": {"*": ["{home}/.config/comms-pbx", "{home}/.data/comms-pbx"]}
+}
