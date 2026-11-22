@@ -262,6 +262,26 @@ real provider.
 
 ## Next steps (proposed to the owner, not yet started)
 
+The owner, 2026-11-21: comms-pbx is a large project for the **next
+release**; nothing more on it this release. Start the next one here:
+
+- **First: the sign-out race (goframework R385).** A call whose answer
+  ends the caller's own session (SignOut, apis.go:97; the same `go closeEnded` follows
+  endSessionsBut (a password change, :160), tenants' Update and Delete
+  (:253, :284) and users' Update and Delete (:383, :436), which can end
+  the caller's own session too) runs
+  `go closeEnded(...)`, which calls `client.Close()` (service.go:218) and
+  can end the connection before the call's reply is written: the caller
+  gets "the client is not connected to its application". Repro:
+  `go test -race -c -o svc.test ./internal/service`, then 4 copies at
+  once of `svc.test -test.run 'TestSessionsEnd$' -test.count 50 -test.cpu 1,4`:
+  163 of 400 fail at service_test.go:265 (0 of 50 in one quiet process;
+  once in the gate's race suite under load, 2026-11-21). Fix when R385
+  lands (`clienthost.Client.CloseAfterReply`, or as the framework
+  shapes it): close the caller's own connection after its reply, the
+  others' at once; no app workaround kept.
+- Then the owner's call on the milestones below.
+
 0. Try the ICE trunk against a real Asterisk (ice_support=yes) and a
    plain phone beside it in a VM, when the owner wants it. (R76 adopted
    2026-11-11: `fallBack` and its rebinding gone, `directTo` on
@@ -363,3 +383,8 @@ Agreed by the coordinator. **What the owner will see when trying it:**
 - **TestBlindTransfer (80e1bdc):** a REFER sent as soon as the phone answered could beat the engine's bridge and get 603; it now waits for the leg's first bridge (2 s at most). Before 2 failures in 2400 stressed runs, after 0.
 - The w11 gate (Windows 11: pbx-gui, pbx-tui in Windows Terminal, the page in Edge) came from another agent (2a30553); the gate's default runs it.
 
+
+## R179 (the suite's faces, the owner's approval 2026-11-21)
+- comms-pbx has no goldens or screenshot comparisons (the e2e test writes pictures for the gate, compares none): nothing to re-record. `go test -race ./...` passes with the system's fonts and with GOFRAMEWORK_DESKTOP_UI_SYSTEM_FONTS=0 (the bundled faces alone).
+- **A page race found by the gate (fixed):** the page's delete question (confirmDelete, wui/web/src/main.ts) resolved on the dialog's close event, which comes as a task of its own; a question asked again before it came was answered Cancel by the first one's close, and its Delete then did nothing (the gate's "the extension gone" timed out in pbx-gate9 and pbx-gate15). It now answers on its buttons and on Escape (the dialog's cancel) at once; the gate asks, cancels and asks again in one go and checks Delete still deletes.
+- The gate's first R179 run failed under a host load of about 30: TestSessionsEnd (the sign-out race above, R385), and the VM's AT-SPI and w11's ssh timing out; not a font change.
