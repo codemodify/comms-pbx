@@ -7,7 +7,8 @@ administrator with the extension listed; its Delete asks with No focused;
 Return keeps the extension; asked again, No's focus is shown (the
 Tab-diff: No's pixels change when Tab takes the focus to Yes, and Yes's
 then) and Escape keeps it; Settings in a window of its own, within the
-screen, wearing the owner's frame with one caption (R370); pbx-tui in
+screen, wearing the owner's frame with one caption (R370), and Escape
+closes it (R373); pbx-tui in
 Windows' default terminal
 (Windows Terminal: its picture); pbx-wui's page in w11's Edge.
 
@@ -117,7 +118,7 @@ def smoke(s):
         gui.key("Escape", window=w)
         kept("Escape")
 
-    with s.step("GUI: Settings opens a window of its own within the screen, in the owner's frame with one caption (goframework R370)", timeout=90):
+    with s.step("GUI: Settings opens a window of its own within the screen, in the owner's frame with one caption (goframework R370); Escape closes it (R373)", timeout=90):
         gui.press("Settings")
         s.wait("Settings' window", lambda: len(gui.windows()) == 2, timeout=15, seen=lambda: [(w["caption"], w["frame"]) for w in gui.windows()])
         time.sleep(1)  # its first frame drawn
@@ -138,8 +139,9 @@ def smoke(s):
                f"{len(closes)} Close button(s) (the caption's and its own), {len([n for n in tree if n['name'] == 'comms-pbx settings'])} node(s) named its title")
         s.check(len(titles) <= 1 and len([c for c in closes if c["box"][1] < 60]) == 1,
                 "one caption: one title bar, one Close in it", {"title bars": len(titles), "Closes": [c["box"] for c in closes]})
-        gui.act(next(c for c in closes if c["box"][1] >= 60))  # its own Close, under the themes
-        s.wait("Settings closed", lambda: len(gui.windows()) == 1, timeout=10)
+        gui.key("Escape", window=settings)  # goframework R373: Escape closes it, as its close control does
+        s.wait("Escape closes Settings (R373)", lambda: len(gui.windows()) == 1, timeout=10,
+               seen=lambda: [(w["caption"], w["frame"]) for w in gui.windows()])
 
     with s.step("TUI: the terminal UI opens in Windows' terminal (Windows Terminal, the default)", timeout=90):
         tui = terminal(s, "pbx-tui", home)

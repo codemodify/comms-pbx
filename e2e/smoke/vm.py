@@ -245,7 +245,7 @@ def smoke(s):
         s.wait("the extension gone", lambda: node(gui, "Front desk", "cell") is None, timeout=15)
         s.check("Front desk" not in s.run("pbxctl", ["objects", "list", "--tenant", "acme"], home=home), "gone from pbxd")
         gui.shot("deleted")
-    with s.step("GUI: Settings › Appearance: Breeze light chosen by default, in view (R253); Adwaita picked, kept in pbx-gui's own file"):
+    with s.step("GUI: Settings › Appearance: Breeze light chosen by default, in view (R253); Adwaita picked, kept in pbx-gui's own file; Escape closes Settings (R373)"):
         theme = home.folder / ".config" / "comms-pbx" / "pbx-gui-theme.json"
         s.check(not theme.exists(), "no theme file before a pick")
         gui.press("Settings")
@@ -272,9 +272,11 @@ def smoke(s):
         gui.press(adwaita[0]["name"], "table row")
         s.wait("the theme file written, Adwaita in it", lambda: theme.exists() and "adwaita" in theme.read_text().lower(), timeout=8)
         gui.shot("settings-picked", window="all")
-        for w in gui.windows()[1:]:
-            s.session.msg(f"[con_id={w['id']}] kill")
-        s.wait("Settings closed", lambda: len(gui.windows()) == 1)
+        settings = next(w for w in gui.windows() if w["id"] != gui.window()["id"])
+        s.session.msg(f"[con_id={settings['id']}] focus")  # gui.key would focus the main window
+        s.wtype_args(["-k", "Escape"])  # goframework R373: Escape closes it, as its close control does
+        s.wait("Escape closes Settings (R373)", lambda: len(gui.windows()) == 1, timeout=10,
+               seen=lambda: [(w["id"], w.get("name")) for w in gui.windows()])
     with s.step("GUI: started again, the theme kept: Adwaita the one chosen"):
         s.session.msg(f"[pid={gui.pid}] kill")
         s.wait("the GUI ended", lambda: not gui.alive(), timeout=10)
