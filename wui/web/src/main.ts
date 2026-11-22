@@ -378,18 +378,25 @@ function dialog(title: string, body: Node, buttons: DialogButton[]): void {
 function confirmDelete(text: string): Promise<boolean> {
 	const element = $<HTMLDialogElement>("confirm");
 	$("confirm-text").textContent = text;
+	// Answered by its buttons and by Escape (the dialog's cancel), each at
+	// once: not on the dialog's close event, which comes later as a task of
+	// its own, so a question asked again before it came was answered by the
+	// first one's close (Cancel) and its Delete then did nothing.
 	return new Promise((resolve) => {
-		let answer = false;
-		const done = () => {
-			element.removeEventListener("close", done);
+		const finish = (answer: boolean) => {
+			element.removeEventListener("cancel", escape);
+			$("confirm-cancel").onclick = null;
+			$("confirm-delete").onclick = null;
+			if (element.open) element.close();
 			resolve(answer);
 		};
-		element.addEventListener("close", done);
-		$("confirm-cancel").onclick = () => element.close();
-		$("confirm-delete").onclick = () => {
-			answer = true;
-			element.close();
+		const escape = (event: Event) => {
+			event.preventDefault();
+			finish(false);
 		};
+		element.addEventListener("cancel", escape);
+		$("confirm-cancel").onclick = () => finish(false);
+		$("confirm-delete").onclick = () => finish(true);
 		element.showModal();
 		$<HTMLButtonElement>("confirm-cancel").focus();
 	});

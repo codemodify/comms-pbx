@@ -37,6 +37,22 @@ def click_node(s, gui, name, role_part):
     gui.click(x + w // 2, y + h // 2)
 
 
+def focused_id(s):
+    """The id of the window sway has focused, or None (an Escape typed
+    before sway moved the focus went to the window that had it: pbx-gate16)."""
+    import json as _json
+
+    def walk(node):
+        if node.get("focused"):
+            return node["id"]
+        for child in node.get("nodes", []) + node.get("floating_nodes", []):
+            found = walk(child)
+            if found is not None:
+                return found
+        return None
+    return walk(_json.loads(s.session.msg("-t", "get_tree", "-r").stdout or "{}"))
+
+
 def first_window_fits(s, gui):
     """The first window wholly on the screen, the desktop's frame included
     (goframework R248), as commander's gate checks it."""
@@ -143,9 +159,14 @@ def smoke(s):
         page.key("Enter")
         page.wait("the question gone", "!document.querySelector('#confirm').open")
         page.wait("the editor still open, the extension kept", "document.querySelector('#dialog').open && [...document.querySelectorAll('td')].some(td => td.textContent === 'Reception')")
-        page.eval("[...document.querySelectorAll('#dialog-buttons button')].find(b => b.textContent === 'Delete').click(); true")
+        # asked again, answered Cancel and asked once more in one go, before
+        # the dialog's close event comes (a fast hand): the last question
+        # must still take its Delete (the page resolved on that event, so the
+        # first Cancel answered the next question; pbx-gate9, pbx-gate15)
+        page.eval("const again = () => [...document.querySelectorAll('#dialog-buttons button')].find(b => b.textContent === 'Delete').click();"
+                  " again(); document.querySelector('#confirm-cancel').click(); again(); true")
         page.wait("asked again", "document.querySelector('#confirm').open")
-        page.eval("document.querySelector('#confirm-delete').click(); true")  # the button's own click: a mouse's missed once under load (pbx-gate9)
+        page.eval("document.querySelector('#confirm-delete').click(); true")
         page.wait("the extension gone", "![...document.querySelectorAll('td')].some(td => td.textContent === 'Reception')", timeout=15)
     luma = ("(() => { const c = getComputedStyle(document.body).backgroundColor.match(/[0-9.]+/g).map(Number);"
             " return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; })()")
@@ -274,6 +295,7 @@ def smoke(s):
         gui.shot("settings-picked", window="all")
         settings = next(w for w in gui.windows() if w["id"] != gui.window()["id"])
         s.session.msg(f"[con_id={settings['id']}] focus")  # gui.key would focus the main window
+        s.wait("Settings focused (sway's tree)", lambda: focused_id(s) == settings["id"], timeout=5, seen=lambda: focused_id(s))
         s.wtype_args(["-k", "Escape"])  # goframework R373: Escape closes it, as its close control does
         s.wait("Escape closes Settings (R373)", lambda: len(gui.windows()) == 1, timeout=10,
                seen=lambda: [(w["id"], w.get("name")) for w in gui.windows()])
